@@ -87,7 +87,7 @@ public static class AlpsDemoBuilder
         var rows = show.fixtures.Where(fixture => fixture != null && fixture.UsesDmxRow)
             .GroupBy(fixture => fixture.DmxOwner).Sum(group => group.First().DmxRowCount);
         Debug.Log($"[ALPS Demo] Rebuilt the example show: {show.fixtures.Count} fixtures on {rows} of the DMX grid's {AlpsShowPlayer.GpuMaxFixtures} rows, "
-                  + $"{show.clips.Length / AlpsShowLayout.ClipStride} clips, {AlpsDemoShow.Duration:0} seconds.");
+                  + $"{show.NoteCount} notes, {AlpsDemoShow.Duration:0} seconds.");
     }
 
     /// <summary>Batch mode entry point.</summary>

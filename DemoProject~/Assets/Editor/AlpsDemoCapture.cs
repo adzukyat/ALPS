@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using AdzukiSoft.ALPS;
 using AdzukiSoft.ALPS.Editor;
 using UnityEditor;
 using UnityEditor.SceneManagement;
@@ -40,17 +41,44 @@ public static class AlpsDemoCapture
     [MenuItem(AlpsMainMenu.DebugRoot + "Demo/Capture Stills", false, AlpsMainMenu.DebugPriority + 1)]
     public static void Capture()
     {
+        var width = 640;
+        if (int.TryParse(Environment.GetEnvironmentVariable("ALPS_DEMO_SIZE"), out var asked) && asked >= 160)
+        {
+            width = asked;
+        }
+
+        // ALPS_DEMO_PLAN names a file of lines "view times", each drawn as ALPS_DEMO_VIEW and
+        // ALPS_DEMO_TIMES would draw it, so one start of Unity draws several views. A view
+        // written "house@beats" is the house view with its files named after all of it.
+        var plan = Environment.GetEnvironmentVariable("ALPS_DEMO_PLAN");
+        if (!string.IsNullOrEmpty(plan) && File.Exists(plan))
+        {
+            foreach (var line in File.ReadAllLines(plan))
+            {
+                var parts = line.Trim().Split(new[] { ' ', '\t' }, 2, StringSplitOptions.RemoveEmptyEntries);
+                var planned = parts.Length > 0 ? parts[0].Split('@')[0] : null;
+                if (planned == "probe" && parts[0].Contains("@"))
+                {
+                    Probe(Times(parts.Length > 1 ? parts[1] : null), parts[0].Substring(6));
+                    continue;
+                }
+
+                if (planned == null || !Views.ContainsKey(planned))
+                {
+                    continue;
+                }
+
+                Capture(Times(parts.Length > 1 ? parts[1] : null), planned, width, parts[0]);
+            }
+
+            return;
+        }
+
         var times = Times(Environment.GetEnvironmentVariable("ALPS_DEMO_TIMES"));
         var view = Environment.GetEnvironmentVariable("ALPS_DEMO_VIEW");
         if (string.IsNullOrEmpty(view) || !Views.ContainsKey(view))
         {
             view = "house";
-        }
-
-        var width = 640;
-        if (int.TryParse(Environment.GetEnvironmentVariable("ALPS_DEMO_SIZE"), out var asked) && asked >= 160)
-        {
-            width = asked;
         }
 
         Capture(times, view, width);
@@ -99,8 +127,9 @@ public static class AlpsDemoCapture
         EditorApplication.Exit(failed ? 1 : 0);
     }
 
-    public static void Capture(List<double> times, string view, int width)
+    public static void Capture(List<double> times, string view, int width, string name = null)
     {
+        name = name ?? view;
         var asyncCompilation = ShaderUtil.allowAsyncCompilation;
         ShaderUtil.allowAsyncCompilation = false;
         if (EditorSceneManager.GetActiveScene().path != AlpsDemoBuilder.ScenePath)
@@ -126,9 +155,10 @@ public static class AlpsDemoCapture
         camera.depthTextureMode = DepthTextureMode.Depth;
 
         var height = width * 9 / 16;
-        var folder = Path.Combine(Application.dataPath, "..", "TestResults~", "demo");
+        // ALPS_DEMO_OUT puts the stills in a folder of their own beside the usual one.
+        var folder = Path.Combine(Application.dataPath, "..", "TestResults~", Environment.GetEnvironmentVariable("ALPS_DEMO_OUT") is string named && named.Length > 0 ? named : "demo");
         Directory.CreateDirectory(folder);
-        foreach (var old in Directory.GetFiles(folder, view + "-*.jpg"))
+        foreach (var old in Directory.GetFiles(folder, name + "-*.jpg"))
         {
             File.Delete(old);
         }
@@ -167,7 +197,7 @@ public static class AlpsDemoCapture
                 // A sheet's worth of moments or fewer are also written each on their own, at full size.
                 if (times.Count <= Columns * Rows)
                 {
-                    File.WriteAllBytes(Path.Combine(folder, $"{view}-{times[i]:000.00}s.jpg"), still.EncodeToJPG(88));
+                    File.WriteAllBytes(Path.Combine(folder, $"{name}-{times[i]:000.00}s.jpg"), still.EncodeToJPG(88));
                 }
 
                 // Sheets read left to right, top to bottom, and a texture's rows count from the bottom.
@@ -180,7 +210,7 @@ public static class AlpsDemoCapture
                 {
                     sheet.Apply();
                     sheets++;
-                    File.WriteAllBytes(Path.Combine(folder, $"{view}-sheet-{sheets:00}.jpg"), sheet.EncodeToJPG(85));
+                    File.WriteAllBytes(Path.Combine(folder, $"{name}-sheet-{sheets:00}.jpg"), sheet.EncodeToJPG(85));
                     sheet.SetPixels(new Color[sheet.width * sheet.height]);
                     onSheet = 0;
                 }
@@ -200,8 +230,66 @@ public static class AlpsDemoCapture
             UnityEngine.Object.DestroyImmediate(drawn);
         }
 
-        File.WriteAllLines(Path.Combine(folder, view + "-index.txt"), log);
-        Debug.Log($"[ALPS Demo] Wrote {times.Count} stills of the '{view}' view to {folder}.");
+        File.WriteAllLines(Path.Combine(folder, name + "-index.txt"), log);
+        Debug.Log($"[ALPS Demo] Wrote {times.Count} stills of the '{name}' view to {folder}.");
+    }
+
+    /// <summary>
+    /// Writes what the preview drew for the fixtures whose names hold <paramref name="filter"/>
+    /// at each of <paramref name="times"/>: a plan line "probe@Laser b57,b60" lists the lasers'
+    /// pan, tilt, cone width and brightness, to tell what a still shows.
+    /// </summary>
+    public static void Probe(List<double> times, string filter)
+    {
+        var director = AlpsDemoBuilder.FindDirector();
+        var update = director.timeUpdateMode;
+        director.timeUpdateMode = DirectorUpdateMode.Manual;
+        director.RebuildGraph();
+        var log = new List<string>();
+        try
+        {
+            foreach (var time in times)
+            {
+                director.time = time;
+                director.Evaluate();
+                var show = AlpsPreviewDriver.GetShow(director);
+                var frames = AlpsPreviewDriver.GetFrames(director);
+                if (show == null || frames == null)
+                {
+                    continue;
+                }
+
+                var previous = RenderTexture.active;
+                RenderTexture.active = frames;
+                var pixels = new Texture2D(frames.width, frames.height, TextureFormat.RGBAFloat, false);
+                pixels.ReadPixels(new Rect(0, 0, frames.width, frames.height), 0, 0);
+                RenderTexture.active = previous;
+                log.Add($"{time:0.00}s  bar {time / AlpsDemoShow.Seconds(1) + 1:0.00}");
+                for (var i = 0; i < show.fixtures.Count; i++)
+                {
+                    var fixture = show.fixtures[i];
+                    if (fixture == null || !fixture.name.Contains(filter))
+                    {
+                        continue;
+                    }
+
+                    float Channel(int channel) => pixels.GetPixel(channel / 4, i)[channel % 4];
+                    log.Add($"  {fixture.name,-20} pan {Channel(AlpsShowLayout.FramePan),8:0.0} tilt {Channel(AlpsShowLayout.FrameTilt),7:0.0} "
+                            + $"cone {Channel(AlpsShowLayout.FrameConeWidth),6:0.0} level {Channel(AlpsShowLayout.FrameBrightness),6:0.0} "
+                            + $"rgb {Channel(AlpsShowLayout.FrameRed):0.00} {Channel(AlpsShowLayout.FrameGreen):0.00} {Channel(AlpsShowLayout.FrameBlue):0.00}");
+                }
+
+                UnityEngine.Object.DestroyImmediate(pixels);
+            }
+        }
+        finally
+        {
+            director.timeUpdateMode = update;
+        }
+
+        var folder = Path.Combine(Application.dataPath, "..", "TestResults~", Environment.GetEnvironmentVariable("ALPS_DEMO_OUT") is string named && named.Length > 0 ? named : "demo");
+        Directory.CreateDirectory(folder);
+        File.WriteAllLines(Path.Combine(folder, "probe-" + filter + ".txt"), log);
     }
 
     private static string Section(double seconds)

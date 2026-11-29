@@ -79,6 +79,19 @@ public static class AlpsDemoRig
     public const float LaserFanBeams = 16f;
     public const float LaserFanThickness = 8f;
 
+    /// <summary>
+    /// How far each group's beams reach, in lengths of the fixture's own cone mesh. A show
+    /// sets no cone length, so a beam is as long as its fixture is made, and these are made to
+    /// carry over the hall the way a concert's beams do.
+    /// </summary>
+    private static readonly (string group, float meshes)[] Reaches =
+    {
+        (FrontWash, 1.9f), (SideWash, 0.9f), (Halo, 2.3f), (BackSpots, 2.4f), (MidSpots, 2.4f), (FloorSpots, 2.8f), (TotemSpots, 2.8f),
+    };
+
+    /// <summary>The lasers' reach, in lengths of their own mesh: from the back truss to the back of the hall.</summary>
+    public const float LaserReach = 4.8f;
+
     private const string LaserMaterialPath = AlpsDemoVenue.Folder + "/Materials/Laser Fan.mat";
     private const string MirrorBallMaterialPath = AlpsDemoVenue.Folder + "/Materials/Mirror Ball.mat";
     private const string StaticProjectionShader = "/Standard Static/Projection";
@@ -299,6 +312,11 @@ public static class AlpsDemoRig
             }
         }
 
+        foreach (var (group, meshes) in Reaches)
+        {
+            Reach(targets[group], meshes);
+        }
+
         // --- The mirror ball over the hall, beside the rig -----------------------------------------
         var ball = Fixture(AlpsCreateMenu.MirrorBall, parent, MirrorBall, AlpsDemoVenue.MirrorBallScale);
         ball.transform.localPosition = AlpsDemoVenue.MirrorBall;
@@ -421,6 +439,19 @@ public static class AlpsDemoRig
     }
 
     /// <summary>
+    /// Stretches the cone of every mover of <paramref name="target"/> to <paramref name="meshes"/>
+    /// lengths of its mesh, with nothing of it faded off.
+    /// </summary>
+    private static void Reach(AlpsTarget target, float meshes)
+    {
+        foreach (var vrsl in target.GetComponentsInChildren<VRStageLighting_DMX_Static>(true))
+        {
+            vrsl.maxConeLength = meshes;
+            vrsl.coneLength = AlpsShowPlayer.VrslMaxConeLength;
+        }
+    }
+
+    /// <summary>
     /// The material a mirror ball throws its light with, for a venue at the demo's scale.
     /// That light falls off with the square of the distance in the world's measure, so in a
     /// scaled down venue it lands brighter. This copy takes that back.
@@ -484,6 +515,8 @@ public static class AlpsDemoRig
         material.SetFloat(AlpsShowPlayer.LaserFlatnessProperty, AlpsShowPlayer.LaserMaxFlatness * LaserFanFlatness / 100f);
         material.SetFloat(AlpsShowPlayer.LaserBeamsProperty, LaserFanBeams);
         material.SetFloat(AlpsShowPlayer.LaserThicknessProperty, AlpsShowPlayer.LaserMaxThickness * LaserFanThickness / 100f);
+        // The laser stretches its mesh by one more than this.
+        material.SetFloat(AlpsShowPlayer.LaserConeLengthProperty, LaserReach - 1f);
         EditorUtility.SetDirty(material);
         return material;
     }

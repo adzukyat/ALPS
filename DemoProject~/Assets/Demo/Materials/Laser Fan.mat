@@ -147,7 +147,7 @@ Material:
     - _UniversalIntensity: 0.8
     - _UseDepthLight: 1
     - _VertexConeFlatness: 1
-    - _VertexConeLength: 1
+    - _VertexConeLength: 3.8000002
     - _VertexConeWidth: -3.62
     - _XConeFlatness: 0
     - _XRotation: 0

@@ -9,26 +9,29 @@ using static AlpsDemoRig;
 
 /// <summary>
 /// Writes the demo's show into its timeline: 112 bars at 128 BPM, three and a half minutes,
-/// in the sections <see cref="Sections"/> lists.
+/// in the sections <see cref="Sections"/> lists. The show is one ALPS show track whose one
+/// clip holds the whole sequence.
 ///
-/// Every container has a lighting track with layers below it, the way a show is usually
-/// laid out: the beam (cone and gobo), the move, the colour, the dimmer and effects on top,
-/// so each can change on its own. The whole rig has one more track at the end, which lies
-/// above everything and takes the accents that hit every light at once.
+/// Every container has a track of its own with a lane per effect, and the whole rig has one
+/// more at the end, which covers everything below it with the flashes that hit every light
+/// at once. Notes sit on beats: a pulse is a note that repeats, a chase along the fixtures is
+/// a lag, figures that take turns are two notes in a group played round after round, and a
+/// look that grows out of the last one is a note fading in from what was before.
 ///
-/// Read <see cref="AlpsDemoRig"/> for what tilt and pan mean on each group. Where a clip is
+/// Read <see cref="AlpsDemoRig"/> for what tilt and pan mean on each group. Where a note is
 /// symmetric, a pan spread opens outward with a negative pan on the hung movers and with a
 /// positive one on the standing ones, since the two are mounted the other way up. The lasers
-/// are fans: tilt lifts and lowers the sheet of beams, and pan rolls it. A laser effect on
-/// their beam lane bends the fan into a cone, changes how many beams it has and how thick
-/// they are, and sends them round. The pixel bars are 48 segments in a row and the roof
-/// pixels 192, so their phases are spread and delayed along the riser and the front truss.
+/// are fans: tilt lifts and lowers the sheet of beams, and pan rolls it. A laser note bends
+/// the fan into a cone, changes how many beams it has and how thick they are, and sends them
+/// round. The pixel bars are 48 segments in a row and the roof pixels 192, so a lag runs
+/// along the riser and the front truss. A show sets no cone length, so each group's beams are
+/// as long as the rig makes them (<see cref="AlpsDemoRig"/>).
 ///
-/// The flashers and the strobe panels have no strobe of their own: a phase that hits and
-/// decays flashes them, as it flashes any light. The strips along the stage's edge, the
-/// arcs round the ring and the letters of the sign are meshes of the venue that glow, a
-/// fixture each. The mirror ball keeps to the quiet sections and the last drop, and turns
-/// at its own speed unless a clip on its beam lane turns it.
+/// The flashers and the strobe panels have no strobe of their own: a note that hits and
+/// decays flashes them, as it flashes any light. The strips along the stage's edge, the arcs
+/// round the ring and the letters of the sign are meshes of the venue that glow, a fixture
+/// each. The mirror ball keeps to the quiet sections and the last drop, and turns at its own
+/// speed unless a note on its gobo lane turns it.
 /// </summary>
 public sealed class AlpsDemoShow
 {
@@ -37,15 +40,8 @@ public sealed class AlpsDemoShow
     public const float Bpm = 128f;
     public const int Bars = 112;
 
-    public const string Beam = "Beam";
-    public const string Move = "Move";
-    public const string Colour = "Colour";
-    public const string Dimmer = "Dimmer";
-    public const string Fx = "FX";
-    public const string Accent = "Accent";
-
-    /// <summary>The cone length that takes a laser's beams from the back truss to the back of the hall.</summary>
-    private const float LaserReach = 240f;
+    /// <summary>The track below the side wash's own, whose note follows a player through the break.</summary>
+    private const string SideWashFollow = "Side Wash Follow";
 
     /// <summary>The song: each section's name, its first bar and how many bars it lasts.</summary>
     public static readonly (string name, int bar, int bars)[] Sections =
@@ -65,16 +61,14 @@ public sealed class AlpsDemoShow
         ("Outro", 105, 8),
     };
 
-    private static readonly string[] Movers = { FrontWash, SideWash, Halo, BackSpots, MidSpots, FloorSpots, TotemSpots, Lasers };
     private static readonly string[] Spots = { BackSpots, MidSpots, FloorSpots, TotemSpots };
 
-    private readonly TimelineAsset _timeline;
-    private readonly Dictionary<(string container, string lane), AlpsLightingTrack> _lanes =
-        new Dictionary<(string container, string lane), AlpsLightingTrack>();
-    private readonly Dictionary<string, AlpsClipProfile> _profiles = new Dictionary<string, AlpsClipProfile>();
+    /// <summary>A 32nd note in bars: what starts this much after the note before it ends comes in from dark.</summary>
+    private const float Cut = 1f / 128f;
 
-    /// <summary>While set, clips follow a profile saved under this name, so a section played twice shares its looks.</summary>
-    private string _library;
+    private readonly AlpsSequence _sequence = new AlpsSequence { bpm = Bpm };
+    private readonly Dictionary<string, AlpsSequenceTrack> _tracks = new Dictionary<string, AlpsSequenceTrack>();
+    private readonly Dictionary<string, AlpsTarget> _targets = new Dictionary<string, AlpsTarget>();
 
     /// <summary>Seconds from the start of the show to the start of bar 1 + <paramref name="bars"/>.</summary>
     public static double Seconds(double bars)
@@ -103,157 +97,167 @@ public sealed class AlpsDemoShow
         timeline.durationMode = TimelineAsset.DurationMode.FixedLength;
         timeline.fixedDuration = Duration;
         timeline.editorSettings.frameRate = 60.0;
-
         director.playableAsset = timeline;
-        var show = new AlpsDemoShow(timeline);
-        show.AddTracks(director, targets);
-        show.Write();
-        show.RemoveUnusedProfiles();
 
+        // The show of lighting clips kept looks a section played twice shared as profiles.
+        if (AssetDatabase.IsValidFolder(ProfileFolder))
+        {
+            AssetDatabase.DeleteAsset(ProfileFolder);
+        }
+
+        var show = new AlpsDemoShow();
+        show.AddTracks(targets);
+        show.Write();
+        show._sequence.Sanitize();
+
+        var showTrack = AlpsShowTrack.CreateIn(timeline);
+        var clip = showTrack.ShowClip;
+        var asset = showTrack.ShowClipAsset;
+        asset.sequence = show._sequence;
+        foreach (var track in show._sequence.tracks)
+        {
+            AlpsShowTrack.SetTarget(director, show._sequence, track, show._targets[TargetName(show, track)]);
+        }
+
+        AlpsShowTrack.FitDuration(clip);
+        EditorUtility.SetDirty(asset);
+        EditorUtility.SetDirty(showTrack);
         EditorUtility.SetDirty(timeline);
+        EditorUtility.SetDirty(director);
         AssetDatabase.SaveAssets();
         return timeline;
     }
 
-    private AlpsDemoShow(TimelineAsset timeline)
+    private static string TargetName(AlpsDemoShow show, AlpsSequenceTrack track)
     {
-        _timeline = timeline;
+        return show._tracks.First(pair => pair.Value == track).Key;
     }
 
     // ======================================================================================
     // Tracks
     // ======================================================================================
 
-    private void AddTracks(PlayableDirector director, Dictionary<string, AlpsTarget> targets)
+    /// <summary>
+    /// A track per container in the order of <see cref="AlpsDemoRig.Containers"/>, then the
+    /// penlights and the mirror ball, and last the whole rig, which covers every track above.
+    /// </summary>
+    private void AddTracks(Dictionary<string, AlpsTarget> targets)
     {
-        var deck = _timeline.CreateTrack<GroupTrack>(null, "Deck");
-        var roof = _timeline.CreateTrack<GroupTrack>(null, "Roof");
-        var audience = _timeline.CreateTrack<GroupTrack>(null, "Audience");
         foreach (var container in Containers)
         {
-            var onDeck = container == CycPars || container == Sign || container == StageEdge || container == ApronBars
-                         || container == PixelBars || container == TotemBars || container == FloorSpots || container == TotemSpots;
-            var lanes = Movers.Contains(container)
-                ? new[] { Beam, Move, Colour, Dimmer, Fx }
-                : new[] { Colour, Dimmer, Fx };
-            AddTrack(director, onDeck ? deck : roof, container, targets[container], lanes);
-        }
-
-        AddTrack(director, audience, PenlightSweep, targets[PenlightSweep], new[] { Colour, Dimmer });
-        AddTrack(director, audience, PenlightRipple, targets[PenlightRipple], new[] { Colour, Dimmer });
-        // Bound to the ball itself: a track drives one fixture as it drives a container.
-        AddTrack(director, audience, MirrorBall, targets[MirrorBall], new[] { Beam, Colour, Dimmer });
-
-        // Last, so it lies above every other track.
-        AddTrack(director, null, All, targets[All], new[] { Accent });
-    }
-
-    /// <summary>
-    /// A lighting track bound to the target, which takes the first lane, and a layer below
-    /// it for each of the others, in the order they cover each other.
-    /// </summary>
-    private void AddTrack(PlayableDirector director, GroupTrack group, string name, AlpsTarget target, string[] lanes)
-    {
-        var root = _timeline.CreateTrack<AlpsLightingTrack>(group, $"{name}  ·  {lanes[0]}");
-        root.bpm = Bpm;
-        director.SetGenericBinding(root, target);
-        _lanes[(name, lanes[0])] = root;
-        for (var i = 1; i < lanes.Length; i++)
-        {
-            var layer = _timeline.CreateTrack<AlpsLightingTrack>(root, lanes[i]);
-            layer.bpm = Bpm;
-            _lanes[(name, lanes[i])] = layer;
-        }
-    }
-
-    // ======================================================================================
-    // Clips
-    // ======================================================================================
-
-    /// <summary>
-    /// A clip on a container's lane from <paramref name="bar"/>, counted from 1, for
-    /// <paramref name="bars"/> bars.
-    /// </summary>
-    private TimelineClip Put(string container, string lane, float bar, float bars, string name, AlpsClipEffectSet set)
-    {
-        var clip = _lanes[(container, lane)].CreateClip<AlpsLightingClip>();
-        clip.displayName = name;
-        clip.start = Seconds(bar - 1.0);
-        // The end is worked out the way the next clip's start is, so neighbours meet exactly.
-        clip.duration = Seconds(bar - 1.0 + bars) - clip.start;
-        var asset = (AlpsLightingClip)clip.asset;
-        asset.name = name;
-        asset.data = set;
-        if (_library != null)
-        {
-            asset.profile = Profile($"{_library} - {container} {lane} - {name}", set);
-            asset.syncProfile = true;
-            asset.data = new AlpsClipEffectSet(set);
-        }
-
-        return clip;
-    }
-
-    private TimelineClip B(string container, float bar, float bars, string name, AlpsClipEffectSet set) => Put(container, Beam, bar, bars, name, set);
-    private TimelineClip M(string container, float bar, float bars, string name, AlpsClipEffectSet set) => Put(container, Move, bar, bars, name, set);
-    private TimelineClip C(string container, float bar, float bars, string name, AlpsClipEffectSet set) => Put(container, Colour, bar, bars, name, set);
-    private TimelineClip D(string container, float bar, float bars, string name, AlpsClipEffectSet set) => Put(container, Dimmer, bar, bars, name, set);
-    private TimelineClip F(string container, float bar, float bars, string name, AlpsClipEffectSet set) => Put(container, Fx, bar, bars, name, set);
-
-    /// <summary>One colour for the whole clip.</summary>
-    private TimelineClip C(string container, float bar, float bars, string name, Color color) => C(container, bar, bars, name, Cue.On().Color(color));
-
-    /// <summary>One level for the whole clip.</summary>
-    private TimelineClip D(string container, float bar, float bars, float level) => D(container, bar, bars, $"{level:0}%", Cue.On().Dim(level));
-
-    /// <summary>Lets the earlier clip run on under the later one, so Timeline blends the two over <paramref name="beats"/>.</summary>
-    private static void Cross(TimelineClip earlier, TimelineClip later, float beats)
-    {
-        var overlap = Seconds(beats / 4.0);
-        earlier.duration += overlap;
-        earlier.blendOutDuration = overlap;
-        later.blendInDuration = overlap;
-    }
-
-    private static TimelineClip Ease(TimelineClip clip, float inBeats, float outBeats)
-    {
-        clip.easeInDuration = Seconds(inBeats / 4.0);
-        clip.easeOutDuration = Seconds(outBeats / 4.0);
-        return clip;
-    }
-
-    private AlpsClipProfile Profile(string name, AlpsClipEffectSet set)
-    {
-        if (_profiles.TryGetValue(name, out var known))
-        {
-            return known;
-        }
-
-        var path = $"{ProfileFolder}/{name.Replace('/', '-')}.asset";
-        var profile = AlpsDemoVenue.Asset<AlpsClipProfile>(path, ScriptableObject.CreateInstance<AlpsClipProfile>);
-        profile.data = new AlpsClipEffectSet(set);
-        EditorUtility.SetDirty(profile);
-        _profiles[name] = profile;
-        return profile;
-    }
-
-    /// <summary>Profiles of an earlier build that this one no longer writes.</summary>
-    private void RemoveUnusedProfiles()
-    {
-        if (!AssetDatabase.IsValidFolder(ProfileFolder))
-        {
-            return;
-        }
-
-        var used = new HashSet<string>(_profiles.Values.Select(AssetDatabase.GetAssetPath));
-        foreach (var guid in AssetDatabase.FindAssets("t:AlpsClipProfile", new[] { ProfileFolder }))
-        {
-            var path = AssetDatabase.GUIDToAssetPath(guid);
-            if (!used.Contains(path))
+            AddTrack(container, targets[container]);
+            if (container == SideWash)
             {
-                AssetDatabase.DeleteAsset(path);
+                // Below the side wash's own track, so its note covers the moves there.
+                AddTrack(SideWashFollow, targets[SideWash]);
             }
         }
+
+        AddTrack(PenlightSweep, targets[PenlightSweep]);
+        AddTrack(PenlightRipple, targets[PenlightRipple]);
+        // Bound to the ball itself: a track drives one fixture as it drives a container.
+        AddTrack(MirrorBall, targets[MirrorBall]);
+        AddTrack(All, targets[All]);
+    }
+
+    private void AddTrack(string name, AlpsTarget target)
+    {
+        var track = _sequence.AddTrack();
+        _tracks[name] = track;
+        _targets[name] = target;
+        Spread.FixtureCounts[track.id] = target.Fixtures().Count;
+    }
+
+    // ======================================================================================
+    // Notes
+    // ======================================================================================
+
+    private static float Beat(float bar)
+    {
+        return (bar - 1f) * AlpsTempoMap.BeatsPerBar;
+    }
+
+    /// <summary>A note on a target's lane from <paramref name="bar"/>, counted from 1, for <paramref name="bars"/> bars.</summary>
+    private AlpsNote Put(string target, AlpsEffectKind kind, float bar, float bars, AlpsNoteEffect effect)
+    {
+        return _sequence.AddNote(_tracks[target], kind, Beat(bar), bars * AlpsTempoMap.BeatsPerBar, effect);
+    }
+
+    private AlpsNote Move(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Move, bar, bars, effect);
+    private AlpsNote Cone(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Cone, bar, bars, effect);
+    private AlpsNote Color(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Color, bar, bars, effect);
+    private AlpsNote Dim(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Brightness, bar, bars, effect);
+    private AlpsNote Gobo(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Gobo, bar, bars, effect);
+    private AlpsNote Laser(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Laser, bar, bars, effect);
+    private AlpsNote Flicker(string target, float bar, float bars, AlpsNoteEffect effect) => Put(target, AlpsEffectKind.Flicker, bar, bars, effect);
+
+    private AlpsNote Cone(string target, float bar, float bars, float width) => Cone(target, bar, bars, Fx.Cone(width));
+    private AlpsNote Color(string target, float bar, float bars, Color color) => Color(target, bar, bars, Fx.Colors(color));
+    private AlpsNote Dim(string target, float bar, float bars, float level) => Dim(target, bar, bars, Fx.Lit(level));
+
+    /// <summary>
+    /// Two notes in turn, each <paramref name="beats"/> long and fading in over all of it from
+    /// the other, grouped and played round after round for <paramref name="bars"/> bars: a fan
+    /// opening and closing. Odd and even fixtures crossing are one swing with odd and even amounts.
+    /// </summary>
+    private void Alternate(string target, AlpsEffectKind kind, float bar, float bars, float beats, AlpsNoteEffect there, AlpsNoteEffect back, bool push = false, bool symmetric = false)
+    {
+        var start = Beat(bar);
+        var group = _sequence.AddGroup(start, beats * 2f, bars * AlpsTempoMap.BeatsPerBar);
+        foreach (var (effect, at) in new[] { (there, 0f), (back, beats) })
+        {
+            var note = _sequence.AddNote(_tracks[target], kind, start + at, beats, effect).Fade(beats);
+            note.group = group.id;
+            note.shape = push ? AlpsFadeShape.Push : AlpsFadeShape.Sine;
+            note.symmetric = symmetric;
+        }
+    }
+
+    /// <summary>
+    /// A climb over a section: on the downbeat at once to where it starts, a beat there, then
+    /// the rest of the section fading in to where it ends, the way the old shared phase rose
+    /// from one end of a range.
+    /// </summary>
+    private void Climb(string target, AlpsEffectKind kind, float bar, float bars, AlpsNoteEffect from, AlpsNoteEffect to, bool symmetric = false)
+    {
+        var quick = Put(target, kind, bar, 0.25f, from);
+        var climb = Put(target, kind, bar + 0.25f, bars - 0.25f, to).Fade((bars - 0.25f) * AlpsTempoMap.BeatsPerBar);
+        quick.symmetric = symmetric;
+        climb.symmetric = symmetric;
+    }
+
+    /// <summary>
+    /// A pattern that fades out in steps: <paramref name="piece"/> makes the pattern for a
+    /// stretch at a share of its level, and each stretch after the first goes on with the
+    /// rhythm of the one before it.
+    /// </summary>
+    private static void Fading(float bar, float bars, int steps, System.Func<float, float, float, AlpsNote> piece)
+    {
+        for (var i = 0; i < steps; i++)
+        {
+            var note = piece(bar + bars * i / steps, bars / steps, 1f - (float)i / steps);
+            if (i > 0)
+            {
+                note.Running();
+            }
+        }
+    }
+
+    /// <summary>
+    /// A seed of its own for every note that picks at random, from what it drives, its kind
+    /// and where it starts alone, so a note added or taken away elsewhere in the show leaves
+    /// every other note's picks as they were.
+    /// </summary>
+    private static int Seed(string target, AlpsEffectKind kind, float bar)
+    {
+        // FNV-1a, which unlike string.GetHashCode is the same on every run and every machine.
+        var hash = 2166136261u;
+        foreach (var c in target + "/" + (int)kind)
+        {
+            hash = unchecked((hash ^ c) * 16777619u);
+        }
+
+        return Mathf.RoundToInt(bar * 16f) + (int)(hash % 7919u) * 131;
     }
 
     // ======================================================================================
@@ -264,25 +268,79 @@ public sealed class AlpsDemoShow
     {
         Intro(1);
         BuildUp(9);
-        Library("Drop A", () => DropA(17));
+        DropA(17);
         DropB(25);
         Break(33);
         Verse(41);
         Riser(57);
         DropC(65);
-        Library("Rainbow", () => Rainbow(73));
+        Rainbow(73);
         Bridge(81);
-        Library("Drop A", () => DropA(89));
+        DropA(89);
         FinaleExtras(89);
-        Library("Rainbow", () => Rainbow(97));
+        Rainbow(97);
         Outro(105);
+        StartFlowsOnTheirFirstEntry();
     }
 
-    private void Library(string name, System.Action section)
+    /// <summary>
+    /// Every palette of the show starts on its first entry. Colours and gobos that flow take
+    /// the next entry on every note or hit of their lane, counted over the whole lane, so each
+    /// note's entries are turned by the count of the notes and hits before it.
+    /// </summary>
+    private void StartFlowsOnTheirFirstEntry()
     {
-        _library = name;
-        section();
-        _library = null;
+        var lanes = _sequence.notes
+            .Where(note => note.kind == AlpsEffectKind.Color || note.kind == AlpsEffectKind.Gobo)
+            .GroupBy(note => (note.track, note.kind));
+        foreach (var lane in lanes)
+        {
+            var ord = 0;
+            foreach (var note in lane.OrderBy(note => note.start))
+            {
+                var effect = note.effect;
+                if (note.kind == AlpsEffectKind.Color && effect.colorMotion == AlpsColorMotion.Flow)
+                {
+                    effect.colors = Turned(effect.colors, ord);
+                }
+                else if (note.kind == AlpsEffectKind.Gobo)
+                {
+                    effect.gobos = Turned(effect.gobos, ord);
+                }
+
+                ord += HitsOf(note);
+            }
+        }
+    }
+
+    /// <summary>The entries turned so that the one at <paramref name="ord"/> is the first.</summary>
+    private static List<T> Turned<T>(List<T> entries, int ord)
+    {
+        var count = entries.Count;
+        var turned = new List<T>(entries);
+        for (var i = 0; i < count; i++)
+        {
+            turned[((ord + i) % count + count) % count] = entries[i];
+        }
+
+        return turned;
+    }
+
+    /// <summary>How many notes or hits a note counts as on its lane: its own hits, not those carried from before it.</summary>
+    private static int HitsOf(AlpsNote note)
+    {
+        if (!note.Repeats)
+        {
+            return 1;
+        }
+
+        var hits = 0;
+        while (note.start + note.FirstHit + hits * note.repeat < note.End - AlpsNote.Epsilon)
+        {
+            hits++;
+        }
+
+        return hits;
     }
 
     // --- Shared looks ---------------------------------------------------------------------
@@ -290,45 +348,55 @@ public sealed class AlpsDemoShow
     /// <summary>The side washes thrown across the deck from both wings.</summary>
     private void SideAcross(float bar, float bars, float cone = 55f)
     {
-        B(SideWash, bar, bars, "Wide", Cue.On().Cone(cone, 45));
-        M(SideWash, bar, bars, "Across The Deck", Cue.On().Sym().Move(38, 90));
+        Cone(SideWash, bar, bars, cone);
+        Move(SideWash, bar, bars, Fx.Aim(38, 90)).Sym();
     }
 
     /// <summary>The front washes turned round onto the band.</summary>
     private void FrontOnStage(float bar, float bars)
     {
-        B(FrontWash, bar, bars, "Wide", Cue.On().Cone(50, 90));
-        M(FrontWash, bar, bars, "On The Band", Cue.On().Move(-32, 0));
+        Cone(FrontWash, bar, bars, 50);
+        Move(FrontWash, bar, bars, Fx.Aim(-32, 0));
     }
 
-    /// <summary>The front washes swept out over the audience and back.</summary>
+    /// <summary>The front washes swept out over the audience and back, once every <paramref name="beats"/> beats.</summary>
     private void FrontOverCrowd(float bar, float bars, float beats)
     {
-        B(FrontWash, bar, bars, "Medium", Cue.On().Cone(30, 100));
-        M(FrontWash, bar, bars, "Over The Crowd", Cue.On(P.Wave(beats)).Sym().Move(V.R(78, 50), V.S(0, -40)));
+        Cone(FrontWash, bar, bars, 30);
+        Move(FrontWash, bar, bars, Fx.TiltSwing(78, 50, V.S(0, -40))).Every(beats).Fade(beats / 2f, beats / 2f).Sym();
     }
 
     /// <summary>The totem spots straight up, fanned a little away from the middle.</summary>
     private void TotemsUp(float bar, float bars)
     {
-        B(TotemSpots, bar, bars, "Needle", Cue.On().Cone(4, 140));
-        M(TotemSpots, bar, bars, "Up And Out", Cue.On().Sym().Move(V.S(10, 30), 80));
+        Cone(TotemSpots, bar, bars, 4);
+        Move(TotemSpots, bar, bars, Fx.Aim(V.S(10, 30), 80)).Sym();
     }
 
-    private static AlpsClipEffectSet Kick(float low, float high)
+    /// <summary>On the beat: up at once to <paramref name="high"/> and back down to <paramref name="low"/> by the next.</summary>
+    private AlpsNote Kick(string target, float bar, float bars, float low, float high)
     {
-        return Cue.On(P.Hit(1, 0.1f, 0.6f)).Dim(V.R(low, high));
+        return Dim(target, bar, bars, Fx.Lit(high, low)).Every(1f, 0.7f).Fade(0f, 0.6f).Push();
     }
 
-    private static AlpsClipEffectSet Strobe(float chance)
+    /// <summary>Half the fixtures, picked anew on every eighth, flash and go dark.</summary>
+    private AlpsNote Strobe(string target, float bar, float bars, float share)
     {
-        return Cue.On(P.Hit(0.5f, 0.3f, 0.15f).Fire(chance)).Dim(V.R(0, 100));
+        var count = Mathf.Max(1, Mathf.RoundToInt(_targets[target].Fixtures().Count * share));
+        return Dim(target, bar, bars, Fx.Sparkle(count, Seed(target, AlpsEffectKind.Brightness, bar))).Every(0.5f, 0.225f).Fade(0f, 0.075f).Push();
     }
 
-    /// <summary>A flash of the whole rig that Timeline eases out of, back into the look below.</summary>
+    /// <summary>
+    /// A flash of the whole rig on the one, on the last track, which covers every other: white
+    /// past full, falling away to half over a beat and a half, when the look below comes back.
+    /// A note on a lower track covers the tracks above it until it ends and does not fade back
+    /// to them, so the flash falls to a level of its own rather than to dark, which would
+    /// leave the rig black before the look returns.
+    /// </summary>
     private void Flash(float bar)
     {
-        Ease(Put(All, Accent, bar, 0.5f, "White Flash", Cue.On().Color(Ink.White).Dim(140)), 0f, 1.5f);
+        Color(All, bar, 0.375f, Ink.White);
+        Dim(All, bar, 0.375f, Fx.Lit(140, 50)).Fade(0f, 1.25f).Push();
     }
 
     // --- 1: Intro -------------------------------------------------------------------------
@@ -336,43 +404,44 @@ public sealed class AlpsDemoShow
     // bars in, the back truss lifting out of the floor.
     private void Intro(float b)
     {
-        C(CycPars, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(CycPars, b, 8, "Breathe", Cue.On(P.Wave(16).Spread(0.5f)).Sym().Dim(V.R(30, 60), fadeIn: 4));
+        Color(CycPars, b, 8, Ink.DeepBlue);
+        Dim(CycPars, b, 8, Fx.Lit(60, 30)).Every(16).Fade(8, 8).Sym().Enters(0.5f);
 
-        C(TotemBars, b, 8, "Cyan", Ink.Cyan);
-        D(TotemBars, b, 8, "Rise From The Middle", Cue.On(P.InOut(8, 8).Delay(1.5f)).Sym().Dim(V.R(0, 65)));
+        Color(TotemBars, b, 8, Ink.Cyan);
+        Dim(TotemBars, b, 8, Fx.Lit(65)).Fade(8, 8).Lag(1.5f).Sym();
 
-        C(ApronBars, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(ApronBars, b, 8, "Drift", Cue.On(P.Wave(8).Spread(1)).Dim(V.R(20, 55), fadeIn: 4));
+        Color(ApronBars, b, 8, Ink.DeepBlue);
+        Dim(ApronBars, b, 8, Fx.Lit(55, 20)).Every(8).Fade(4, 4).Enters(1);
 
-        C(PixelBars, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(PixelBars, b, 8, "Comet", Cue.On(P.Wave(8, 0.08f, 0.02f, 0.5f).Spread(1)).Dim(V.R(0, 70), fadeIn: 8));
+        Color(PixelBars, b, 8, Ink.DeepBlue);
+        Dim(PixelBars, b, 8, Fx.Lit(70)).Every(8, 4.8f).Fade(0.64f, 4).Enters(1);
 
         // The sign comes on a letter at a time, and the edge of the stage draws itself from the thrust.
-        C(Sign, b, 8, "Ice", Ink.Ice);
-        D(Sign, b, 8, "Letter By Letter", Cue.On(P.In(4).Delay(6)).Dim(V.R(0, 60)));
+        Color(Sign, b, 8, Ink.Ice);
+        Dim(Sign, b, 8, Fx.Lit(60)).Fade(4).Lag(6);
 
-        C(StageEdge, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(StageEdge, b, 8, "Comets From The Thrust", Cue.On(P.Wave(8, 0.08f, 0.02f, 0.5f).Spread(1)).Sym().Dim(V.R(0, 60), fadeIn: 8));
+        Color(StageEdge, b, 8, Ink.DeepBlue);
+        Dim(StageEdge, b, 8, Fx.Lit(60)).Every(8, 4.8f).Fade(0.64f, 4).Sym().Enters(1);
 
-        C(RingGlow, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(RingGlow, b, 8, "Slow Chase", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.4f).Spread(1)).Dim(V.R(10, 60), fadeIn: 8));
+        Color(RingGlow, b, 8, Ink.DeepBlue);
+        Dim(RingGlow, b, 8, Fx.Lit(60, 10)).Every(8, 6.4f).Fade(2.4f, 3.2f).Enters(1);
 
-        C(RoofPixels, b, 8, "Ice", Ink.Ice);
-        D(RoofPixels, b, 8, "Stars", Cue.On(P.Wave(2, 0.2f, 0.1f, 0.6f).Fire(0.06f)).Dim(V.R(0, 70), fadeIn: 8));
+        Color(RoofPixels, b, 8, Ink.Ice);
+        Dim(RoofPixels, b, 8, Fx.Sparkle(12, Seed(RoofPixels, AlpsEffectKind.Brightness, b), 70)).Every(2, 1.8f).Fade(0.4f, 1.2f);
 
-        B(Halo, b, 8, "Pencil", Cue.On().Cone(10, 110));
-        M(Halo, b, 8, "Straight Down", Cue.On().Move(0, 0));
-        C(Halo, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(Halo, b, 8, "Slow Chase", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.4f).Spread(1)).Dim(V.R(25, 65), fadeIn: 8));
+        Cone(Halo, b, 8, 10);
+        Move(Halo, b, 8, Fx.Aim(0, 0));
+        Color(Halo, b, 8, Ink.DeepBlue);
+        Dim(Halo, b, 8, Fx.Lit(65, 25)).Every(8, 6.4f).Fade(2.4f, 3.2f).Enters(1);
 
-        B(BackSpots, b + 4, 4, "Pencil", Cue.On().Cone(7, 120));
-        M(BackSpots, b + 4, 4, "Lift", Cue.On(P.In(14).Delay(0.4f)).Sym().Move(V.R(0, 62), V.S(0, -30)));
-        C(BackSpots, b + 4, 4, "Ice", Ink.Ice);
-        D(BackSpots, b + 4, 4, "Fade Up", Cue.On(P.In(8).Delay(0.4f)).Sym().Dim(V.R(0, 55)));
+        // Out of the floor: each head rises from straight down a little after the one beside it.
+        Cone(BackSpots, b + 4, 4, 7);
+        Move(BackSpots, b + 4, 4, Fx.Aim(62, V.S(0, -30))).Fade(14).Lag(0.4f).Sym();
+        Color(BackSpots, b + 4, 4, Ink.Ice);
+        Dim(BackSpots, b + 4, 4, Fx.Lit(55)).Fade(8).Lag(0.4f).Sym();
 
-        C(PenlightRipple, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(PenlightRipple, b, 8, "Slow Ripple", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.5f).Spread(1)).Dim(V.R(0, 70), fadeIn: 8));
+        Color(PenlightRipple, b, 8, Ink.DeepBlue);
+        Dim(PenlightRipple, b, 8, Fx.Lit(70)).Every(8, 7.2f).Fade(2.4f, 4).Enters(1);
     }
 
     // --- 9: Build -------------------------------------------------------------------------
@@ -380,66 +449,69 @@ public sealed class AlpsDemoShow
     private void BuildUp(float b)
     {
         const float len = 7.5f;
-        C(CycPars, b, len, "Blue To Violet", Cue.On(P.Wave(16).Spread(0.5f)).Color(Ink.DeepBlue, Ink.Violet));
-        D(CycPars, b, len, 60);
+        // Deep blue and violet in turn, each fading into the other, along the cloth.
+        Color(CycPars, b, len, Fx.Colors(Ink.DeepBlue, Ink.Violet)).Every(8).Fade(8).Across(0.5f);
+        Dim(CycPars, b, len, 60);
 
-        B(BackSpots, b, len, "Pencil", Cue.On().Cone(7, 120));
-        M(BackSpots, b, len, "Fan Opens", Cue.On(P.In(24)).Sym().Move(62, V.SR(0, -30, 0, -62)));
-        C(BackSpots, b, len, "Ice To Cyan", Cue.On(P.In(24)).Color(Ink.Ice, Ink.Cyan));
-        D(BackSpots, b, len, 60);
+        Cone(BackSpots, b, len, 7);
+        Move(BackSpots, b, len, Fx.Aim(62, V.S(0, -62))).Fade(24).Sym();
+        Color(BackSpots, b, len, Ink.Cyan).Fade(24);
+        Dim(BackSpots, b, len, 60);
 
-        B(FloorSpots, b, len, "Needle", Cue.On().Cone(5, 140));
-        M(FloorSpots, b, len, "Lean Out", Cue.On(P.In(20)).Sym().Move(V.R(0, 32), V.S(0, 50)));
-        C(FloorSpots, b, len, "Blue", Ink.Blue);
-        D(FloorSpots, b, len, "Fade Up", Cue.On(P.In(16)).Dim(V.R(0, 60)));
+        Cone(FloorSpots, b, len, 5);
+        Move(FloorSpots, b, len, Fx.Aim(32, V.S(0, 50))).Fade(20).Sym();
+        Color(FloorSpots, b, len, Ink.Blue);
+        Dim(FloorSpots, b, len, Fx.Lit(60)).Fade(16);
 
-        B(MidSpots, b, len, "Gobo", Cue.On().Cone(16, 100).Gobo(8, 30, false, 4));
-        M(MidSpots, b, len, "Down On The Band", Cue.On().Sym().Move(10, V.S(0, 18)));
-        C(MidSpots, b, len, "White", Ink.White);
-        D(MidSpots, b, len, "Sparkle", Cue.On(P.Hit(1, 0.15f, 0.5f).Fire(0.22f)).Dim(V.R(0, 70)));
+        Cone(MidSpots, b, len, 16);
+        Gobo(MidSpots, b, len, Fx.Gobo(8, 30, 4));
+        Move(MidSpots, b, len, Fx.Aim(10, V.S(0, 18))).Sym();
+        Color(MidSpots, b, len, Ink.White);
+        Dim(MidSpots, b, len, Fx.Sparkle(2, Seed(MidSpots, AlpsEffectKind.Brightness, b), 70)).Every(1, 0.65f).Fade(0, 0.5f).Push();
 
-        C(TotemBars, b, len, "Cyan", Ink.Cyan);
-        D(TotemBars, b, len, "On The One", Cue.On(P.Hit(4, 0.03f, 0.3f)).Dim(V.R(0, 75)));
+        Color(TotemBars, b, len, Ink.Cyan);
+        Dim(TotemBars, b, len, Fx.Lit(75)).Every(4, 1.32f).Fade(0, 1.2f).Push();
 
-        C(ApronBars, b, len, "Blue", Ink.Blue);
-        D(ApronBars, b, len, "Chase Out", Cue.On(P.Wave(2, 0.1f, 0.1f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 70)));
+        Color(ApronBars, b, len, Ink.Blue);
+        Dim(ApronBars, b, len, Fx.Lit(70)).Every(2, 1).Fade(0.2f, 0.6f).Sym().Across(1);
 
-        C(PixelBars, b, len, "Blue Through Cyan", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Blue, Ink.Cyan, Ink.Blue));
-        D(PixelBars, b, len, "Chase Out", Cue.On(P.Wave(2, 0.1f, 0.1f, 0.4f).Spread(1)).Sym().Dim(V.R(0, 80)));
+        Color(PixelBars, b, len, Fx.Gradient(Ink.Blue, Ink.Cyan, Ink.Blue)).Every(8).Across(1);
+        Dim(PixelBars, b, len, Fx.Lit(80)).Every(2, 1.2f).Fade(0.2f, 0.8f).Sym().Across(1);
 
-        C(Sign, b, len, "Cyan", Ink.Cyan);
-        D(Sign, b, len, "On The One", Cue.On(P.Hit(4, 0.03f, 0.3f)).Dim(V.R(25, 80)));
+        Color(Sign, b, len, Ink.Cyan);
+        Dim(Sign, b, len, Fx.Lit(80, 25)).Every(4, 1.32f).Fade(0, 1.2f).Push();
 
-        C(StageEdge, b, len, "Blue", Ink.Blue);
-        D(StageEdge, b, len, "Chase Out", Cue.On(P.Wave(2, 0.1f, 0.1f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 70)));
+        Color(StageEdge, b, len, Ink.Blue);
+        Dim(StageEdge, b, len, Fx.Lit(70)).Every(2, 1).Fade(0.2f, 0.6f).Sym().Across(1);
 
-        C(RingGlow, b, len, "Blue Through Cyan", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Blue, Ink.Cyan, Ink.Blue));
-        D(RingGlow, b, len, "Chase", Cue.On(P.Wave(4, 0.3f, 0.1f, 0.4f).Spread(1)).Dim(V.R(15, 75)));
+        Color(RingGlow, b, len, Fx.Gradient(Ink.Blue, Ink.Cyan, Ink.Blue)).Every(4).Across(1);
+        Dim(RingGlow, b, len, Fx.Lit(75, 15)).Every(4, 3.2f).Fade(1.2f, 1.6f).Across(1);
 
-        C(RoofPixels, b, len, "Blue Through Cyan", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Blue, Ink.Cyan, Ink.Blue));
-        D(RoofPixels, b, len, "Chase Out", Cue.On(P.Wave(2, 0.06f, 0.06f, 0.3f).Spread(2)).Sym().Dim(V.R(0, 65)));
+        Color(RoofPixels, b, len, Fx.Gradient(Ink.Blue, Ink.Cyan, Ink.Blue)).Every(8).Across(1);
+        Dim(RoofPixels, b, len, Fx.Lit(65)).Every(2, 0.84f).Fade(0.12f, 0.6f).Sym().Across(2);
 
-        C(Flashers, b + 6, 1.5f, "White", Ink.White);
-        D(Flashers, b + 6, 1.5f, "Sparkle", Cue.On(P.Hit(0.5f, 0.3f, 0.3f).Fire(0.25f)).Dim(V.R(0, 80)));
+        Color(Flashers, b + 6, 1.5f, Ink.White);
+        Dim(Flashers, b + 6, 1.5f, Fx.Sparkle(2, Seed(Flashers, AlpsEffectKind.Brightness, b + 6), 80)).Every(0.5f, 0.3f).Fade(0, 0.15f).Push();
 
         FrontOnStage(b, len);
-        C(FrontWash, b, len, "Deep Blue", Ink.DeepBlue);
-        D(FrontWash, b, len, 60);
+        Color(FrontWash, b, len, Ink.DeepBlue);
+        Dim(FrontWash, b, len, 60);
 
         SideAcross(b, len);
-        C(SideWash, b, len, "Violet", Ink.Violet);
-        D(SideWash, b, len, 60);
+        Color(SideWash, b, len, Ink.Violet);
+        Dim(SideWash, b, len, 60);
 
-        B(Halo, b, len, "Soft", Cue.On().Cone(14, 110));
-        M(Halo, b, len, "Tip Out", Cue.On(P.In(24)).Move(V.R(0, 28), 0));
-        C(Halo, b, len, "Blue Through Cyan", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Blue, Ink.Cyan, Ink.Blue));
-        D(Halo, b, len, "Chase", Cue.On(P.Wave(4, 0.3f, 0.1f, 0.4f).Spread(1)).Dim(V.R(30, 75)));
+        Cone(Halo, b, len, 14);
+        Move(Halo, b, len, Fx.Aim(28, 0)).Fade(24);
+        Color(Halo, b, len, Fx.Gradient(Ink.Blue, Ink.Cyan, Ink.Blue)).Every(4).Across(1);
+        Dim(Halo, b, len, Fx.Lit(75, 30)).Every(4, 3.2f).Fade(1.2f, 1.6f).Across(1);
 
-        C(Blinders, b + 6, 1.5f, "Warm", Ink.Warm);
-        D(Blinders, b + 6, 1.5f, "Swell", Cue.On(P.In(6, AlpsEaseType.InExpo)).Dim(V.R(0, 85)));
+        // The blinders swell into the drop: dark until two beats before the stop, then up.
+        Color(Blinders, b + 7, 0.5f, Ink.Warm);
+        Dim(Blinders, b + 7, 0.5f, Fx.Lit(85)).Fade(2);
 
-        C(PenlightSweep, b, len, "Blue", Ink.Blue);
-        D(PenlightSweep, b, len, "Wave", Cue.On(P.Wave(4).Spread(1)).Dim(V.R(25, 85)));
+        Color(PenlightSweep, b, len, Ink.Blue);
+        Dim(PenlightSweep, b, len, Fx.Lit(85, 25)).Every(4).Fade(2, 2).Across(1);
     }
 
     // --- 17 and 89: Drop A ----------------------------------------------------------------
@@ -447,375 +519,389 @@ public sealed class AlpsDemoShow
     // scissors, the floor package twirls.
     private void DropA(float b)
     {
-        C(Blinders, b, 8, "Warm", Ink.Warm);
-        D(Blinders, b, 8, "Every Fourth Bar", Cue.On(P.Hit(16, 0.02f, 0.14f)).Dim(V.R(0, 100)));
+        Color(Blinders, b, 8, Ink.Warm);
+        Dim(Blinders, b, 8, Fx.Lit(100)).Every(16, 2.56f).Fade(0, 2.24f).Push();
 
-        B(MidSpots, b, 8, "Beam", Cue.On().Cone(9, 120));
-        M(MidSpots, b, 8, "Fly Out", Cue.On(P.Wave(2, 0.6f, 0f, 0.4f, AlpsEaseType.OutCubic).Spread(1)).Sym()
-            .Move(V.R(5, 82), V.S(0, -30), blackout: true));
-        C(MidSpots, b, 8, "Magenta", Ink.Magenta);
-        D(MidSpots, b, 8, 100);
+        Cone(MidSpots, b, 8, 9);
+        Move(MidSpots, b, 8, Fx.TiltSwing(5, 82, V.S(0, -30)).Blackout()).Every(2).Fade(1.2f, 0.8f).Push().Sym().Across(1);
+        Color(MidSpots, b, 8, Ink.Magenta);
+        Dim(MidSpots, b, 8, 100);
 
-        B(BackSpots, b, 8, "Gobo Spin", Cue.On().Cone(17, 110).Gobo(4, 36, false, 3));
-        M(BackSpots, b, 8, "Scissor Pan", Cue.On(P.Wave(4)).Move(52, V.R(-55, 55)).Move(52, V.R(55, -55)));
-        C(BackSpots, b, 8, "Cyan", Ink.Cyan);
-        D(BackSpots, b, 8, 90);
+        // Odd and even heads cross and cross back, two beats each way.
+        Cone(BackSpots, b, 8, 17);
+        Gobo(BackSpots, b, 8, Fx.Gobo(4, 36, 3));
+        Move(BackSpots, b, 8, Fx.Swing(52, 0, 0, V.OE(-55, 55))).Every(4).Fade(2, 2);
+        Color(BackSpots, b, 8, Ink.Cyan);
+        Dim(BackSpots, b, 8, 90);
 
-        B(FloorSpots, b, 8, "Needle", Cue.On().Cone(5, 140));
-        M(FloorSpots, b, 8, "Twirl", Cue.On(P.Saw(4).Spread(1)).Circle(28, 0, 24));
-        C(FloorSpots, b, 8, "White / Cyan", Cue.On(P.Saw(4)).ColorSteps(Ink.White, Ink.Cyan));
-        D(FloorSpots, b, 8, 100);
+        Cone(FloorSpots, b, 8, 5);
+        Move(FloorSpots, b, 8, Fx.Circle(28, 0, 24)).Every(4).Fade(1).Across(1);
+        Color(FloorSpots, b, 8, Fx.Colors(Ink.White, Ink.Cyan)).Every(4);
+        Dim(FloorSpots, b, 8, 100);
 
         TotemsUp(b, 8);
-        C(TotemSpots, b, 8, "White", Ink.White);
-        D(TotemSpots, b, 8, "Strobe", Strobe(0.5f));
+        Color(TotemSpots, b, 8, Ink.White);
+        Strobe(TotemSpots, b, 8, 0.5f);
 
-        B(Halo, b, 8, "Medium", Cue.On().Cone(14, 110));
-        M(Halo, b, 8, "Out", Cue.On().Move(35, 0));
-        C(Halo, b, 8, "Magenta Through Blue", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Magenta, Ink.Blue, Ink.Magenta));
-        D(Halo, b, 8, "Two Runners", Cue.On(P.Wave(2, 0.05f, 0.15f, 0.3f).Spread(2)).Dim(V.R(35, 100)));
+        Cone(Halo, b, 8, 14);
+        Move(Halo, b, 8, Fx.Aim(35, 0));
+        Color(Halo, b, 8, Fx.Gradient(Ink.Magenta, Ink.Blue, Ink.Magenta)).Every(4).Across(1);
+        Dim(Halo, b, 8, Fx.Lit(100, 35)).Every(2, 1).Fade(0.1f, 0.6f).Across(2);
 
         SideAcross(b, 8);
-        C(SideWash, b, 8, "Magenta / Cyan", Cue.On(P.Saw(4)).ColorSteps(Ink.Magenta, Ink.Cyan));
-        D(SideWash, b, 8, 85);
+        Color(SideWash, b, 8, Fx.Colors(Ink.Magenta, Ink.Cyan)).Every(4);
+        Dim(SideWash, b, 8, 85);
 
         FrontOverCrowd(b, 8, 8);
-        C(FrontWash, b, 8, "Blue", Ink.Blue);
-        D(FrontWash, b, 8, 70);
+        Color(FrontWash, b, 8, Ink.Blue);
+        Dim(FrontWash, b, 8, 70);
 
         // The fan stays as flat, as full and as thin as it is, and its beams run along it.
-        B(Lasers, b, 8, "Wide Fan, Beams Running", Cue.On().Cone(34, LaserReach).Laser(spinBeats: 8));
-        M(Lasers, b, 8, "Liquid Sky", Cue.On(P.Wave(4).Spread(1)).Sym().Move(V.R(-24, 4), 0));
-        C(Lasers, b, 8, "Cyan", Ink.Cyan);
-        D(Lasers, b, 8, "Kick", Kick(45, 100));
+        Cone(Lasers, b, 8, 34);
+        Laser(Lasers, b, 8, Fx.Laser(spinBeats: 8));
+        Move(Lasers, b, 8, Fx.TiltSwing(-24, 4, 0)).Every(4).Fade(2, 2).Sym().Across(1);
+        Color(Lasers, b, 8, Ink.Cyan);
+        Kick(Lasers, b, 8, 45, 100);
 
-        C(CycPars, b, 8, "Magenta / Cyan / Blue", Cue.On(P.Saw(2).Spread(0.5f)).ColorSteps(Ink.Magenta, Ink.Cyan, Ink.Blue));
-        D(CycPars, b, 8, "Kick", Kick(60, 95));
+        Color(CycPars, b, 8, Fx.Colors(Ink.Magenta, Ink.Cyan, Ink.Blue)).Every(2).Across(0.5f);
+        Kick(CycPars, b, 8, 60, 95);
 
-        C(TotemBars, b, 8, "Magenta", Ink.Magenta);
-        D(TotemBars, b, 8, "Kick From The Wings", Cue.On(P.Hit(1, 0.1f, 0.5f).Delay(0.125f)).Sym().Reverse().Dim(V.R(0, 85)));
+        Color(TotemBars, b, 8, Ink.Magenta);
+        Dim(TotemBars, b, 8, Fx.Lit(85)).Every(1, 0.6f).Fade(0, 0.5f).Push().Lag(0.125f).Sym().Reverse();
 
-        C(ApronBars, b, 8, "White", Ink.White);
-        D(ApronBars, b, 8, "Run", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Dim(V.R(0, 95)));
+        Color(ApronBars, b, 8, Ink.White);
+        Dim(ApronBars, b, 8, Fx.Lit(95)).Every(1, 0.5f).Fade(0, 0.3f).Push().Across(1);
 
-        C(PixelBars, b, 8, "Magenta Through Cyan", Cue.On(P.Saw(2).Spread(2)).Gradient(Ink.Magenta, Ink.Cyan, Ink.Magenta));
-        D(PixelBars, b, 8, "Kick From The Middle", Cue.On(P.Hit(1, 0.1f, 0.6f).Delay(0.02f)).Sym().Dim(V.R(20, 100)));
+        Color(PixelBars, b, 8, Fx.Gradient(Ink.Magenta, Ink.Cyan, Ink.Magenta)).Every(2).Across(2);
+        Dim(PixelBars, b, 8, Fx.Lit(100, 20)).Every(1, 0.7f).Fade(0, 0.6f).Push().Lag(0.02f).Sym();
 
-        C(Flashers, b, 8, "Cyan", Ink.Cyan);
-        D(Flashers, b, 8, "Sixteenths, By Chance", Cue.On(P.Hit(0.25f, 0.4f, 0.3f).Fire(0.2f)).Dim(V.R(0, 100)));
+        Color(Flashers, b, 8, Ink.Cyan);
+        Dim(Flashers, b, 8, Fx.Sparkle(2, Seed(Flashers, AlpsEffectKind.Brightness, b))).Every(0.25f, 0.175f).Fade(0, 0.075f).Push();
 
-        C(StrobePanels, b, 8, "White", Ink.White);
-        D(StrobePanels, b, 8, "Down The Towers, Every Bar", Cue.On(P.Hit(4, 0.04f, 0.2f).Delay(0.08f)).Sym().Dim(V.R(0, 100)));
+        Color(StrobePanels, b, 8, Ink.White);
+        Dim(StrobePanels, b, 8, Fx.Lit(100)).Every(4, 0.96f).Fade(0, 0.8f).Push().Lag(0.08f).Sym();
 
-        C(Sign, b, 8, "Magenta / Cyan", Cue.On(P.Saw(4)).ColorSteps(Ink.Magenta, Ink.Cyan));
-        D(Sign, b, 8, "Kick", Kick(40, 100));
+        Color(Sign, b, 8, Fx.Colors(Ink.Magenta, Ink.Cyan)).Every(4);
+        Kick(Sign, b, 8, 40, 100);
 
-        C(StageEdge, b, 8, "Magenta Through Cyan", Cue.On(P.Saw(2).Spread(2)).Gradient(Ink.Magenta, Ink.Cyan, Ink.Magenta));
-        D(StageEdge, b, 8, "Kick From The Thrust", Cue.On(P.Hit(1, 0.1f, 0.6f).Delay(0.04f)).Sym().Dim(V.R(15, 100)));
+        Color(StageEdge, b, 8, Fx.Gradient(Ink.Magenta, Ink.Cyan, Ink.Magenta)).Every(2).Across(2);
+        Dim(StageEdge, b, 8, Fx.Lit(100, 15)).Every(1, 0.7f).Fade(0, 0.6f).Push().Lag(0.04f).Sym();
 
-        C(RingGlow, b, 8, "Magenta Through Blue", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Magenta, Ink.Blue, Ink.Magenta));
-        D(RingGlow, b, 8, "Two Runners", Cue.On(P.Wave(2, 0.05f, 0.15f, 0.3f).Spread(2)).Dim(V.R(10, 100)));
+        Color(RingGlow, b, 8, Fx.Gradient(Ink.Magenta, Ink.Blue, Ink.Magenta)).Every(4).Across(1);
+        Dim(RingGlow, b, 8, Fx.Lit(100, 10)).Every(2, 1).Fade(0.1f, 0.6f).Across(2);
 
-        C(RoofPixels, b, 8, "Magenta Through Cyan", Cue.On(P.Saw(2).Spread(2)).Gradient(Ink.Magenta, Ink.Cyan, Ink.Magenta));
-        D(RoofPixels, b, 8, "Four Runners", Cue.On(P.Wave(2, 0.03f, 0.05f, 0.2f).Spread(4)).Dim(V.R(0, 90)));
+        Color(RoofPixels, b, 8, Fx.Gradient(Ink.Magenta, Ink.Cyan, Ink.Magenta)).Every(2).Across(2);
+        Dim(RoofPixels, b, 8, Fx.Lit(90)).Every(2, 0.56f).Fade(0.06f, 0.4f).Across(4);
 
-        C(PenlightSweep, b, 8, "Magenta / Cyan", Cue.On(P.Saw(2)).ColorSteps(Ink.Magenta, Ink.Cyan));
-        D(PenlightSweep, b, 8, "Run", Cue.On(P.Wave(2, 0.1f, 0.2f, 0.4f).Spread(1)).Dim(V.R(0, 100)));
+        Color(PenlightSweep, b, 8, Fx.Colors(Ink.Magenta, Ink.Cyan)).Every(2);
+        Dim(PenlightSweep, b, 8, Fx.Lit(100)).Every(2, 1.4f).Fade(0.2f, 0.8f).Across(1);
     }
 
     // --- 25: Drop B -----------------------------------------------------------------------
     // The same energy in amber and red, with the moves traded between the trusses.
     private void DropB(float b)
     {
-        C(Blinders, b, 8, "Warm", Ink.Warm);
-        D(Blinders, b, 7, "Every Fourth Bar", Cue.On(P.Hit(16, 0.02f, 0.14f)).Dim(V.R(0, 100)));
-        D(Blinders, b + 7, 1, "Eighths", Cue.On(P.Hit(0.5f, 0.3f, 0.4f)).Dim(V.R(0, 100)));
+        Color(Blinders, b, 8, Ink.Warm);
+        Dim(Blinders, b, 7, Fx.Lit(100)).Every(16, 2.56f).Fade(0, 2.24f).Push();
+        Dim(Blinders, b + 7, 1, Fx.Lit(100)).Every(0.5f, 0.35f).Fade(0, 0.2f).Push();
 
-        B(MidSpots, b, 8, "Beam", Cue.On().Cone(9, 120));
-        M(MidSpots, b, 8, "Big Circle", Cue.On(P.Saw(4).Spread(0.5f)).Sym().Circle(45, 0, 30));
-        C(MidSpots, b, 8, "Amber", Ink.Amber);
-        D(MidSpots, b, 8, 100);
+        Cone(MidSpots, b, 8, 9);
+        Move(MidSpots, b, 8, Fx.Circle(45, 0, 30)).Every(4).Fade(1).Sym().Across(0.5f);
+        Color(MidSpots, b, 8, Ink.Amber);
+        Dim(MidSpots, b, 8, 100);
 
-        B(BackSpots, b, 8, "Beam", Cue.On().Cone(8, 120));
-        M(BackSpots, b, 8, "Tilt Run", Cue.On(P.Wave(2, 0.6f, 0f, 0.4f, AlpsEaseType.OutCubic).Spread(1))
-            .Move(V.R(18, 90), 0, blackout: true));
-        C(BackSpots, b, 8, "Red", Ink.Red);
-        D(BackSpots, b, 8, 100);
+        Cone(BackSpots, b, 8, 8);
+        Move(BackSpots, b, 8, Fx.TiltSwing(18, 90, 0).Blackout()).Every(2).Fade(1.2f, 0.8f).Push().Across(1);
+        Color(BackSpots, b, 8, Ink.Red);
+        Dim(BackSpots, b, 8, 100);
 
-        B(FloorSpots, b, 8, "Needle", Cue.On().Cone(5, 140));
-        M(FloorSpots, b, 8, "Cross", Cue.On(P.Wave(4)).Move(40, V.R(-50, 50)).Move(40, V.R(50, -50)));
-        C(FloorSpots, b, 8, "White", Ink.White);
-        D(FloorSpots, b, 8, 100);
+        Cone(FloorSpots, b, 8, 5);
+        Move(FloorSpots, b, 8, Fx.Swing(40, 0, 0, V.OE(-50, 50))).Every(4).Fade(2, 2);
+        Color(FloorSpots, b, 8, Ink.White);
+        Dim(FloorSpots, b, 8, 100);
 
         TotemsUp(b, 8);
-        C(TotemSpots, b, 8, "Amber", Ink.Amber);
-        D(TotemSpots, b, 8, "Strobe", Strobe(0.5f));
+        Color(TotemSpots, b, 8, Ink.Amber);
+        Strobe(TotemSpots, b, 8, 0.5f);
 
-        B(Halo, b, 8, "Medium", Cue.On().Cone(14, 110));
-        M(Halo, b, 8, "Nod", Cue.On(P.Wave(2).Spread(1)).Move(V.R(10, 60), 0));
-        C(Halo, b, 8, "Amber / Red", Cue.On(P.Saw(2)).ColorSteps(Ink.Amber, Ink.Red));
-        D(Halo, b, 8, 100);
+        Cone(Halo, b, 8, 14);
+        Move(Halo, b, 8, Fx.TiltSwing(10, 60, 0)).Every(2).Fade(1, 1).Across(1);
+        Color(Halo, b, 8, Fx.Colors(Ink.Amber, Ink.Red)).Every(2);
+        Dim(Halo, b, 8, 100);
 
         SideAcross(b, 8);
-        C(SideWash, b, 8, "Red / Amber", Cue.On(P.Saw(4)).ColorSteps(Ink.Red, Ink.Amber));
-        D(SideWash, b, 8, 85);
+        Color(SideWash, b, 8, Fx.Colors(Ink.Red, Ink.Amber)).Every(4);
+        Dim(SideWash, b, 8, 85);
 
         FrontOverCrowd(b, 8, 4);
-        C(FrontWash, b, 8, "Amber", Ink.Amber);
-        D(FrontWash, b, 8, 70);
+        Color(FrontWash, b, 8, Ink.Amber);
+        Dim(FrontWash, b, 8, 70);
 
         // Fewer beams, a little thicker. A thicker beam glows wider, and one aimed at the eyes
         // of who looks on draws a line across all they see, so these stay near the fan's own.
-        B(Lasers, b, 8, "Five Blades", Cue.On().Cone(22, LaserReach).Laser(beams: 5, thickness: 10));
-        M(Lasers, b, 8, "Blades, On End", Cue.On(P.Wave(2).Spread(0.5f)).Sym().Move(V.R(-28, 28), 90));
-        C(Lasers, b, 8, "Red", Ink.Red);
-        D(Lasers, b, 8, 100);
+        Cone(Lasers, b, 8, 22);
+        Laser(Lasers, b, 8, Fx.Laser(beams: 5, thickness: 10));
+        Move(Lasers, b, 8, Fx.TiltSwing(-28, 28, 90)).Every(2).Fade(1, 1).Sym().Across(0.5f);
+        Color(Lasers, b, 8, Ink.Red);
+        Dim(Lasers, b, 8, 100);
 
-        C(CycPars, b, 8, "Red / Amber", Cue.On(P.Saw(2).Spread(0.5f)).ColorSteps(Ink.Red, Ink.Amber));
-        D(CycPars, b, 8, "Kick", Kick(60, 95));
+        Color(CycPars, b, 8, Fx.Colors(Ink.Red, Ink.Amber)).Every(2).Across(0.5f);
+        Kick(CycPars, b, 8, 60, 95);
 
-        C(TotemBars, b, 8, "Amber", Ink.Amber);
-        D(TotemBars, b, 8, "Kick From The Middle", Cue.On(P.Hit(1, 0.1f, 0.5f).Delay(0.125f)).Sym().Dim(V.R(0, 85)));
+        Color(TotemBars, b, 8, Ink.Amber);
+        Dim(TotemBars, b, 8, Fx.Lit(85)).Every(1, 0.6f).Fade(0, 0.5f).Push().Lag(0.125f).Sym();
 
-        C(ApronBars, b, 8, "Red", Ink.Red);
-        D(ApronBars, b, 8, "Run Back", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Reverse().Dim(V.R(0, 95)));
+        Color(ApronBars, b, 8, Ink.Red);
+        Dim(ApronBars, b, 8, Fx.Lit(95)).Every(1, 0.5f).Fade(0, 0.3f).Push().Reverse().Across(1);
 
-        C(PixelBars, b, 8, "Amber / Red", Cue.On(P.Saw(2)).ColorSteps(Ink.Amber, Ink.Red));
-        D(PixelBars, b, 8, "Two Runners", Cue.On(P.Wave(1, 0.05f, 0.1f, 0.3f).Spread(2)).Dim(V.R(0, 100)));
+        Color(PixelBars, b, 8, Fx.Colors(Ink.Amber, Ink.Red)).Every(2);
+        Dim(PixelBars, b, 8, Fx.Lit(100)).Every(1, 0.45f).Fade(0.05f, 0.3f).Across(2);
 
-        C(Flashers, b, 8, "Amber", Ink.Amber);
-        D(Flashers, b, 8, "Eighths, By Chance", Cue.On(P.Hit(0.5f, 0.3f, 0.3f).Fire(0.3f)).Dim(V.R(0, 100)));
+        Color(Flashers, b, 8, Ink.Amber);
+        Dim(Flashers, b, 8, Fx.Sparkle(3, Seed(Flashers, AlpsEffectKind.Brightness, b))).Every(0.5f, 0.3f).Fade(0, 0.15f).Push();
 
-        C(StrobePanels, b, 8, "Warm", Ink.Warm);
-        D(StrobePanels, b, 8, "Two And Four", Cue.On(P.Hit(2, 0.05f, 0.3f)).Dim(V.R(0, 90), offset: 0.5f));
+        // On two and four.
+        Color(StrobePanels, b, 8, Ink.Warm);
+        Dim(StrobePanels, b + 0.25f, 7.75f, Fx.Lit(90)).Every(2, 0.7f).Fade(0, 0.6f).Push();
 
-        C(Sign, b, 8, "Amber", Ink.Amber);
-        D(Sign, b, 8, "Letters Run", Cue.On(P.Hit(1, 0.2f, 0.4f).Spread(1)).Dim(V.R(20, 100)));
+        Color(Sign, b, 8, Ink.Amber);
+        Dim(Sign, b, 8, Fx.Lit(100, 20)).Every(1, 0.6f).Fade(0, 0.4f).Push().Across(1);
 
-        C(StageEdge, b, 8, "Red / Amber", Cue.On(P.Saw(2)).ColorSteps(Ink.Red, Ink.Amber));
-        D(StageEdge, b, 8, "Run Back", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Reverse().Dim(V.R(0, 95)));
+        Color(StageEdge, b, 8, Fx.Colors(Ink.Red, Ink.Amber)).Every(2);
+        Dim(StageEdge, b, 8, Fx.Lit(95)).Every(1, 0.5f).Fade(0, 0.3f).Push().Reverse().Across(1);
 
-        C(RingGlow, b, 8, "Amber / Red", Cue.On(P.Saw(2)).ColorSteps(Ink.Amber, Ink.Red));
-        D(RingGlow, b, 8, "Kick", Kick(30, 100));
+        Color(RingGlow, b, 8, Fx.Colors(Ink.Amber, Ink.Red)).Every(2);
+        Kick(RingGlow, b, 8, 30, 100);
 
-        C(RoofPixels, b, 8, "Amber / Red", Cue.On(P.Saw(2)).ColorSteps(Ink.Amber, Ink.Red));
-        D(RoofPixels, b, 8, "Two Runners Back", Cue.On(P.Wave(1, 0.03f, 0.05f, 0.2f).Spread(2)).Reverse().Dim(V.R(0, 90)));
+        Color(RoofPixels, b, 8, Fx.Colors(Ink.Amber, Ink.Red)).Every(2);
+        Dim(RoofPixels, b, 8, Fx.Lit(90)).Every(1, 0.28f).Fade(0.03f, 0.2f).Reverse().Across(2);
 
-        C(PenlightSweep, b, 8, "Amber / Red", Cue.On(P.Saw(2)).ColorSteps(Ink.Amber, Ink.Red));
-        D(PenlightSweep, b, 8, "Run Back", Cue.On(P.Wave(2, 0.1f, 0.2f, 0.4f).Spread(1)).Reverse().Dim(V.R(0, 100)));
+        Color(PenlightSweep, b, 8, Fx.Colors(Ink.Amber, Ink.Red)).Every(2);
+        Dim(PenlightSweep, b, 8, Fx.Lit(100)).Every(2, 1.4f).Fade(0.2f, 0.8f).Reverse().Across(1);
     }
 
     // --- 33: Break ------------------------------------------------------------------------
     // Nearly dark. The mirror ball turns over the hall, the ring opens into a crown, the mids
-    // pick the centre out, and the side washes are ready to follow a player.
+    // pick the centre out, and the side washes are ready to follow a player. The drop stops
+    // on the one, and what fades in starts a 32nd later, so nothing before it abuts and it
+    // rises from dark instead of from the drop.
     private void Break(float b)
     {
-        // No clip turns the ball here, so it turns at its own speed.
-        C(MirrorBall, b, 8, "Warm", Ink.Warm);
-        D(MirrorBall, b, 8, "Glow", Cue.On().Dim(100, fadeIn: 4, fadeOut: 4));
+        // No note turns the ball here, so it turns at its own speed.
+        Color(MirrorBall, b, 8, Ink.Warm);
+        Dim(MirrorBall, b + Cut, 8 - Cut, Fx.Lit(100)).Fade(4, 4);
 
-        C(Sign, b, 8, "Warm", Ink.Warm);
-        D(Sign, b, 8, "Low", Cue.On().Dim(40, fadeIn: 2, fadeOut: 2));
+        Color(Sign, b, 8, Ink.Warm);
+        Dim(Sign, b + Cut, 8 - Cut, Fx.Lit(40)).Fade(2, 2);
 
-        C(StageEdge, b, 8, "Amber", Ink.Amber);
-        D(StageEdge, b, 8, "Breathe", Cue.On(P.Wave(8).Spread(0.5f)).Sym().Dim(V.R(10, 45)));
+        Color(StageEdge, b, 8, Ink.Amber);
+        Dim(StageEdge, b, 8, Fx.Lit(45, 10)).Every(8).Fade(4, 4).Sym().Across(0.5f);
 
-        C(RingGlow, b, 8, "Amber", Ink.Amber);
-        D(RingGlow, b, 8, "Glow", Cue.On().Dim(45, fadeIn: 4, fadeOut: 4));
+        Color(RingGlow, b, 8, Ink.Amber);
+        Dim(RingGlow, b + Cut, 8 - Cut, Fx.Lit(45)).Fade(4, 4);
 
-        C(RoofPixels, b, 8, "Warm", Ink.Warm);
-        D(RoofPixels, b, 8, "Stars", Cue.On(P.Wave(1, 0.2f, 0.1f, 0.6f).Fire(0.05f)).Dim(V.R(0, 70)));
+        Color(RoofPixels, b, 8, Ink.Warm);
+        Dim(RoofPixels, b, 8, Fx.Sparkle(10, Seed(RoofPixels, AlpsEffectKind.Brightness, b), 70)).Every(1, 0.9f).Fade(0.2f, 0.6f);
 
-        B(Halo, b, 8, "Pencil", Cue.On().Cone(6, 120));
-        M(Halo, b, 8, "Crown Opens", Cue.On(P.InOut(16, 12)).Move(V.R(0, 32), 0));
-        C(Halo, b, 8, "Amber", Ink.Amber);
-        D(Halo, b, 8, "Glow", Cue.On().Dim(85, fadeIn: 4, fadeOut: 4));
+        // The crown opens over four bars, holds, and closes over the last three.
+        Cone(Halo, b, 8, 6);
+        Move(Halo, b, 5, Fx.Aim(32, 0)).Fade(16);
+        Move(Halo, b + 5, 3, Fx.Aim(0, 0)).Fade(12);
+        Color(Halo, b, 8, Ink.Amber);
+        Dim(Halo, b + Cut, 8 - Cut, Fx.Lit(85)).Fade(4, 4);
 
-        B(MidSpots, b, 8, "Slow Gobo", Cue.On().Cone(12, 110).Gobo(16, 0, false, 6));
-        M(MidSpots, b, 8, "Converge", Cue.On().Sym().Move(V.S(10, 45), V.S(0, 85)));
-        C(MidSpots, b, 8, "Warm", Ink.Warm);
-        D(MidSpots, b, 8, "The Middle Pair", Cue.On().Sym().Dim(V.S(100, -100), fadeIn: 2, fadeOut: 2));
+        Cone(MidSpots, b, 8, 12);
+        Gobo(MidSpots, b, 8, Fx.Gobo(16, 0, 6));
+        Move(MidSpots, b, 8, Fx.Aim(V.S(10, 45), V.S(0, 85))).Sym();
+        Color(MidSpots, b, 8, Ink.Warm);
+        Dim(MidSpots, b + Cut, 8 - Cut, Fx.Lit(V.S(100, -100))).Fade(2, 2).Sym();
 
-        C(CycPars, b, 8, "Embers", Cue.On(P.Wander(8).Spread(0.7f)).Gradient(Ink.Amber, Ink.Red, Ink.Violet));
-        D(CycPars, b, 8, "Low", Cue.On().Dim(50, fadeIn: 2, fadeOut: 2));
+        // Embers: each par drifts from one warm colour to the next of its own.
+        Color(CycPars, b, 8, Fx.RandomColors(Seed(CycPars, AlpsEffectKind.Color, b), Ink.Amber, Ink.Red, Ink.Violet)).Every(4).Fade(4).Lag(0.4f);
+        Dim(CycPars, b + Cut, 8 - Cut, Fx.Lit(50)).Fade(2, 2);
 
-        C(TotemBars, b, 8, "Warm", Ink.Warm);
-        D(TotemBars, b, 8, "Twinkle", Cue.On(P.Wave(0.5f, 0.2f, 0.1f, 0.6f).Fire(0.12f)).Dim(V.R(0, 80)));
+        Color(TotemBars, b, 8, Ink.Warm);
+        Dim(TotemBars, b, 8, Fx.Sparkle(1, Seed(TotemBars, AlpsEffectKind.Brightness, b), 80)).Every(0.5f, 0.45f).Fade(0.1f, 0.3f);
 
-        C(ApronBars, b, 8, "Amber", Ink.Amber);
-        D(ApronBars, b, 8, "Breathe", Cue.On(P.Wave(8).Spread(0.5f)).Sym().Dim(V.R(20, 55)));
+        Color(ApronBars, b, 8, Ink.Amber);
+        Dim(ApronBars, b, 8, Fx.Lit(55, 20)).Every(8).Fade(4, 4).Sym().Across(0.5f);
 
-        C(PixelBars, b, 8, "Warm", Ink.Warm);
-        D(PixelBars, b, 8, "Twinkle", Cue.On(P.Wave(0.5f, 0.2f, 0.1f, 0.6f).Fire(0.1f)).Dim(V.R(0, 80)));
+        Color(PixelBars, b, 8, Ink.Warm);
+        Dim(PixelBars, b, 8, Fx.Sparkle(5, Seed(PixelBars, AlpsEffectKind.Brightness, b), 80)).Every(0.5f, 0.45f).Fade(0.1f, 0.3f);
 
         FrontOnStage(b, 8);
-        C(FrontWash, b, 8, "Warm", Ink.Warm);
-        D(FrontWash, b, 8, "Low", Cue.On().Dim(60, fadeIn: 4, fadeOut: 2));
+        Color(FrontWash, b, 8, Ink.Warm);
+        Dim(FrontWash, b + Cut, 8 - Cut, Fx.Lit(60)).Fade(4, 2);
 
-        B(SideWash, b, 8, "Medium", Cue.On().Cone(30, 100));
-        M(SideWash, b, 8, "Centre Stage", Cue.On().Sym().Move(35, 90));
-        C(SideWash, b, 8, "Warm", Ink.Warm);
-        D(SideWash, b, 8, "Low", Cue.On().Dim(65, fadeIn: 4, fadeOut: 2));
-        // Above the move: once a display name is typed into this clip, the heads follow that player.
-        F(SideWash, b, 8, "Follow A Player (name one)", Cue.On().Track(string.Empty));
+        Cone(SideWash, b, 8, 30);
+        Move(SideWash, b, 8, Fx.Aim(35, 90)).Sym();
+        Color(SideWash, b, 8, Ink.Warm);
+        Dim(SideWash, b + Cut, 8 - Cut, Fx.Lit(65)).Fade(4, 2);
+        // Below the side wash's moves: once a display name is typed into this note, the heads follow that player.
+        Move(SideWashFollow, b, 8, Fx.Follow(string.Empty)).Fade(2);
 
-        C(PenlightRipple, b, 8, "Amber", Ink.Amber);
-        D(PenlightRipple, b, 8, "Ripple", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.5f).Spread(1)).Dim(V.R(0, 85)));
+        Color(PenlightRipple, b, 8, Ink.Amber);
+        Dim(PenlightRipple, b, 8, Fx.Lit(85)).Every(8, 7.2f).Fade(2.4f, 4).Across(1);
     }
 
     // --- 41: Verse ------------------------------------------------------------------------
-    // Sixteen bars of groove in teal and violet. The back truss crossfades from one move
-    // into another half way, and the mids wander on a random phase.
+    // Sixteen bars of groove in teal and violet. The back truss scissors, then half way
+    // breathes as a fan that grows out of the scissors, and the mids wander.
     private void Verse(float b)
     {
-        B(BackSpots, b, 16, "Beam", Cue.On().Cone(10, 120));
-        var scissors = M(BackSpots, b, 8, "Scissors", Cue.On(P.Wave(8)).Sym()
-            .Move(V.R(70, 30), V.S(0, -20)).Move(V.R(30, 70), V.S(0, -20)));
-        var fan = M(BackSpots, b + 8, 8, "Fan Breathes", Cue.On(P.Wave(8)).Sym().Move(54, V.SR(0, 40, 0, -45)));
-        Cross(scissors, fan, 4);
-        C(BackSpots, b, 16, "Teal / Violet", Cue.On(P.Saw(8)).ColorSteps(Ink.Teal, Ink.Violet));
-        D(BackSpots, b, 16, 70);
+        Cone(BackSpots, b, 16, 10);
+        Move(BackSpots, b, 8, Fx.Swing(50, V.S(0, -20), V.OE(20, -20), 0)).Every(8).Fade(4, 4).Sym();
+        Alternate(BackSpots, AlpsEffectKind.Move, b + 8, 8, 4, Fx.Aim(54, V.S(0, -45)), Fx.Aim(54, V.S(0, 40)), symmetric: true);
+        Color(BackSpots, b, 16, Fx.Colors(Ink.Teal, Ink.Violet)).Every(8);
+        Dim(BackSpots, b, 16, 70);
 
-        B(MidSpots, b, 16, "Gobo", Cue.On().Cone(18, 100).Gobo(8, 20, false, 5));
-        M(MidSpots, b, 16, "Wander", Cue.On(P.Wander(10).Spread(0.7f))
-            .Move(V.R(45, 5), V.R(-40, 40).Own(P.Wander(7).Spread(0.5f))));
-        C(MidSpots, b, 16, "Lavender", Ink.Lavender);
-        D(MidSpots, b, 16, 60);
+        Cone(MidSpots, b, 16, 18);
+        Gobo(MidSpots, b, 16, Fx.Gobo(8, 20, 5));
+        Move(MidSpots, b, 16, Fx.Wander(25, 0, 20, 40, Seed(MidSpots, AlpsEffectKind.Move, b))).Every(4).Fade(4).Lag(0.4f);
+        Color(MidSpots, b, 16, Ink.Lavender);
+        Dim(MidSpots, b, 16, 60);
 
-        B(FloorSpots, b, 16, "Needle", Cue.On().Cone(6, 130));
-        M(FloorSpots, b, 16, "Sway", Cue.On(P.Wave(8).Delay(0.5f)).Sym().Move(V.R(50, 15), V.S(0, 35)));
-        C(FloorSpots, b, 16, "Teal", Ink.Teal);
-        D(FloorSpots, b, 16, "Swell", Cue.On(P.Wave(8).Delay(0.5f)).Sym().Dim(V.R(30, 80)));
+        Cone(FloorSpots, b, 16, 6);
+        Move(FloorSpots, b, 16, Fx.TiltSwing(50, 15, V.S(0, 35))).Every(8).Fade(4, 4).Lag(0.5f).Sym().Running();
+        Color(FloorSpots, b, 16, Ink.Teal);
+        Dim(FloorSpots, b, 16, Fx.Lit(80, 30)).Every(8).Fade(4, 4).Lag(0.5f).Sym().Running();
 
-        B(TotemSpots, b + 8, 8, "Needle", Cue.On().Cone(5, 140));
-        M(TotemSpots, b + 8, 8, "Fans", Cue.On(P.Wave(8).Spread(0.5f)).Sym().Move(V.R(30, 2), V.S(5, 32)));
-        C(TotemSpots, b + 8, 8, "Teal", Ink.Teal);
-        D(TotemSpots, b + 8, 8, "Join In", Cue.On().Dim(55, fadeIn: 4));
+        Cone(TotemSpots, b + 8, 8, 5);
+        Move(TotemSpots, b + 8, 8, Fx.TiltSwing(30, 2, V.S(5, 32))).Every(8).Fade(4, 4).Sym().Across(0.5f);
+        Color(TotemSpots, b + 8, 8, Ink.Teal);
+        Dim(TotemSpots, b + 8, 8, Fx.Lit(55)).Fade(4);
 
-        B(Halo, b, 16, "Soft", Cue.On().Cone(16, 110));
-        M(Halo, b, 16, "Out", Cue.On().Move(22, 0));
-        C(Halo, b, 16, "Teal Through Violet", Cue.On(P.Saw(16).Spread(1)).Gradient(Ink.Teal, Ink.Violet, Ink.Teal));
-        D(Halo, b, 16, 70);
+        Cone(Halo, b, 16, 16);
+        Move(Halo, b, 16, Fx.Aim(22, 0));
+        Color(Halo, b, 16, Fx.Gradient(Ink.Teal, Ink.Violet, Ink.Teal)).Every(16).Across(1);
+        Dim(Halo, b, 16, 70);
 
+        // Violet and teal in turn, each fading into the other over two bars.
         SideAcross(b, 16);
-        C(SideWash, b, 16, "Violet To Teal", Cue.On(P.Wave(16)).Color(Ink.Violet, Ink.Teal));
-        D(SideWash, b, 16, 70);
+        Color(SideWash, b, 16, Fx.Colors(Ink.Violet, Ink.Teal)).Every(8).Fade(8);
+        Dim(SideWash, b, 16, 70);
 
         FrontOnStage(b, 16);
-        C(FrontWash, b, 16, "Teal To Violet", Cue.On(P.Wave(16)).Color(Ink.Teal, Ink.Violet));
-        D(FrontWash, b, 16, 65);
+        Color(FrontWash, b, 16, Fx.Colors(Ink.Teal, Ink.Violet)).Every(8).Fade(8);
+        Dim(FrontWash, b, 16, 65);
 
-        C(CycPars, b, 16, "Split, Swapping", Cue.On(P.Saw(8)).ColorSteps(Ink.Teal, Ink.Violet).ColorSteps(Ink.Violet, Ink.Teal));
-        D(CycPars, b, 16, 65);
+        // Neighbours a colour apart and swapping every two bars.
+        Color(CycPars, b, 16, Fx.Colors(Ink.Teal, Ink.Violet).Offset(1)).Every(8);
+        Dim(CycPars, b, 16, 65);
 
-        C(TotemBars, b, 16, "Lavender", Ink.Lavender);
-        D(TotemBars, b, 16, "Off Beat", Cue.On(P.Hit(1, 0.1f, 0.4f)).Dim(V.R(0, 75), offset: 0.5f));
+        // On the and of every beat.
+        Color(TotemBars, b, 16, Ink.Lavender);
+        Dim(TotemBars, b + 0.125f, 15.875f, Fx.Lit(75)).Every(1, 0.5f).Fade(0, 0.4f).Push();
 
-        C(ApronBars, b, 16, "Violet", Ink.Violet);
-        D(ApronBars, b, 16, "Swell", Cue.On(P.Wave(4).Spread(1)).Sym().Dim(V.R(25, 75)));
+        Color(ApronBars, b, 16, Ink.Violet);
+        Dim(ApronBars, b, 16, Fx.Lit(75, 25)).Every(4).Fade(2, 2).Sym().Across(1);
 
-        C(PixelBars, b, 16, "Teal Through Violet", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Teal, Ink.Violet, Ink.Teal));
-        D(PixelBars, b, 16, "Swell", Cue.On(P.Wave(4).Spread(1)).Sym().Dim(V.R(20, 70)));
+        Color(PixelBars, b, 16, Fx.Gradient(Ink.Teal, Ink.Violet, Ink.Teal)).Every(8).Across(1);
+        Dim(PixelBars, b, 16, Fx.Lit(70, 20)).Every(4).Fade(2, 2).Sym().Across(1);
 
-        C(Sign, b, 16, "Teal / Violet", Cue.On(P.Saw(8)).ColorSteps(Ink.Teal, Ink.Violet));
-        D(Sign, b, 16, 60);
+        Color(Sign, b, 16, Fx.Colors(Ink.Teal, Ink.Violet)).Every(8);
+        Dim(Sign, b, 16, 60);
 
-        C(StageEdge, b, 16, "Teal Through Violet", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Teal, Ink.Violet, Ink.Teal));
-        D(StageEdge, b, 16, "Swell", Cue.On(P.Wave(4).Spread(1)).Sym().Dim(V.R(15, 65)));
+        Color(StageEdge, b, 16, Fx.Gradient(Ink.Teal, Ink.Violet, Ink.Teal)).Every(8).Across(1);
+        Dim(StageEdge, b, 16, Fx.Lit(65, 15)).Every(4).Fade(2, 2).Sym().Across(1);
 
-        C(RingGlow, b, 16, "Teal Through Violet", Cue.On(P.Saw(16).Spread(1)).Gradient(Ink.Teal, Ink.Violet, Ink.Teal));
-        D(RingGlow, b, 16, "Slow Runner", Cue.On(P.Wave(8, 0.2f, 0.1f, 0.5f).Spread(1)).Dim(V.R(25, 75)));
+        Color(RingGlow, b, 16, Fx.Gradient(Ink.Teal, Ink.Violet, Ink.Teal)).Every(16).Across(1);
+        Dim(RingGlow, b, 16, Fx.Lit(75, 25)).Every(8, 6.4f).Fade(1.6f, 4).Across(1);
 
-        C(RoofPixels, b, 16, "Lavender", Ink.Lavender);
-        D(RoofPixels, b, 16, "Comets", Cue.On(P.Wave(4, 0.04f, 0.02f, 0.3f).Spread(3)).Dim(V.R(0, 70)));
+        Color(RoofPixels, b, 16, Ink.Lavender);
+        Dim(RoofPixels, b, 16, Fx.Lit(70)).Every(4, 1.44f).Fade(0.16f, 1.2f).Across(3);
 
-        C(PenlightSweep, b, 16, "Teal", Ink.Teal);
-        D(PenlightSweep, b, 16, "Long Wave", Cue.On(P.Wave(16).Spread(1)).Dim(V.R(35, 80)));
-        C(PenlightRipple, b + 8, 8, "Violet", Ink.Violet);
-        D(PenlightRipple, b + 8, 8, "Ripple", Cue.On(P.Wave(4, 0.3f, 0.1f, 0.5f).Spread(1)).Dim(V.R(0, 90), fadeIn: 4));
+        Color(PenlightSweep, b, 16, Ink.Teal);
+        Dim(PenlightSweep, b, 16, Fx.Lit(80, 35)).Every(16).Fade(8, 8).Across(1);
+        Color(PenlightRipple, b + 8, 8, Ink.Violet);
+        Dim(PenlightRipple, b + 8, 8, Fx.Lit(90)).Every(4, 3.6f).Fade(1.2f, 2).Across(1);
     }
 
     // --- 57: Riser ------------------------------------------------------------------------
-    // Every beam climbs for eight bars while the pulse doubles every two. The mids' climb is
-    // one clip split in two: the second half carries a Clip In and plays on.
+    // Every beam climbs for eight bars while the pulse doubles every two.
     private void Riser(float b)
     {
         var beats = new[] { 2f, 1f, 0.5f, 0.25f };
-        var names = new[] { "Halves", "Quarters", "Eighths", "Sixteenths" };
 
-        var reach = Cue.On(P.In(32, AlpsEaseType.InQuad)).Sym().Move(V.R(2, 88), V.S(0, -20));
-        M(MidSpots, b, 4, "Reach", reach);
-        var playsOn = M(MidSpots, b + 4, 4, "Reach (split, plays on)", new AlpsClipEffectSet(reach));
-        playsOn.clipIn = Seconds(4);
-        M(BackSpots, b, 8, "Reach", Cue.On(P.In(32, AlpsEaseType.InQuad)).Sym().Move(V.R(2, 88), V.S(0, -35)));
-        M(FloorSpots, b, 8, "Stand Up", Cue.On(P.In(32, AlpsEaseType.InQuad)).Sym().Move(V.R(65, 0), V.S(0, 30)));
-        M(TotemSpots, b, 8, "Stand Up", Cue.On(P.In(32, AlpsEaseType.InQuad)).Sym().Move(V.R(55, 0), V.S(5, 25)));
+        Climb(MidSpots, AlpsEffectKind.Move, b, 8, Fx.Aim(2, V.S(0, -20)), Fx.Aim(88, V.S(0, -20)), true);
+        Climb(BackSpots, AlpsEffectKind.Move, b, 8, Fx.Aim(2, V.S(0, -35)), Fx.Aim(88, V.S(0, -35)), true);
+        Climb(FloorSpots, AlpsEffectKind.Move, b, 8, Fx.Aim(65, V.S(0, 30)), Fx.Aim(0, V.S(0, 30)), true);
+        Climb(TotemSpots, AlpsEffectKind.Move, b, 8, Fx.Aim(55, V.S(5, 25)), Fx.Aim(0, V.S(5, 25)), true);
 
         foreach (var spots in Spots)
         {
-            B(spots, b, 8, "Tighten", Cue.On(P.In(32)).Cone(V.R(14, 4), 130));
-            C(spots, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
+            Climb(spots, AlpsEffectKind.Cone, b, 8, Fx.Cone(14), Fx.Cone(4));
+            Color(spots, b, 8, Fx.Gradient(Ink.Blue, Ink.Ice, Ink.White));
             for (var i = 0; i < 4; i++)
             {
-                D(spots, b + i * 2, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f)).Dim(V.R(15, 100)));
+                var beat = beats[i];
+                Dim(spots, b + i * 2, 2, Fx.Lit(100, 15)).Every(beat, beat * 0.6f).Fade(0, beat * 0.3f).Push();
             }
         }
 
-        F(MidSpots, b + 6, 2, "Flicker", Cue.On().Flicker(22, 0.6f));
-        F(BackSpots, b + 6, 2, "Flicker", Cue.On().Flicker(22, 0.6f));
+        Flicker(MidSpots, b + 6, 2, Fx.Flicker(22, 0.6f));
+        Flicker(BackSpots, b + 6, 2, Fx.Flicker(22, 0.6f));
 
         // Four beams to begin with, and ten times as many by the drop.
-        B(Lasers, b, 8, "Close Up, More And More Beams", Cue.On(P.In(32)).Cone(V.R(40, 3), LaserReach).Laser(beams: V.R(4, 40)));
-        M(Lasers, b, 8, "Climb", Cue.On(P.In(32, AlpsEaseType.InQuad)).Move(V.R(-22, 8), 0));
-        C(Lasers, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
+        Climb(Lasers, AlpsEffectKind.Cone, b, 8, Fx.Cone(40), Fx.Cone(3));
+        Climb(Lasers, AlpsEffectKind.Laser, b, 8, Fx.Laser(beams: 4), Fx.Laser(beams: 40));
+        Climb(Lasers, AlpsEffectKind.Move, b, 8, Fx.Aim(-22, 0), Fx.Aim(8, 0));
+        Color(Lasers, b, 8, Fx.Gradient(Ink.Blue, Ink.Ice, Ink.White));
 
-        B(Halo, b, 8, "Medium", Cue.On().Cone(12, 110));
-        M(Halo, b, 8, "Lift", Cue.On(P.In(32)).Move(V.R(10, 55), 0));
-        C(Halo, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
+        Cone(Halo, b, 8, 12);
+        Climb(Halo, AlpsEffectKind.Move, b, 8, Fx.Aim(10, 0), Fx.Aim(55, 0));
+        Color(Halo, b, 8, Fx.Gradient(Ink.Blue, Ink.Ice, Ink.White));
         for (var i = 0; i < 4; i++)
         {
             var bar = b + i * 2;
-            D(Halo, bar, 2, "Runner " + names[i], Cue.On(P.Wave(beats[i] * 2f, 0.05f, 0.2f, 0.3f).Spread(1)).Dim(V.R(25, 100)));
-            D(TotemBars, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f)).Dim(V.R(0, 85)));
-            D(Lasers, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f)).Dim(V.R(25, 100)));
-            D(ApronBars, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 85)));
-            D(PixelBars, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 100)));
-            D(Flashers, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f)).Dim(V.R(0, 100)));
-            D(Sign, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f)).Dim(V.R(20, 100)));
-            D(StageEdge, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 90)));
-            D(RingGlow, bar, 2, "Runner " + names[i], Cue.On(P.Wave(beats[i] * 2f, 0.05f, 0.2f, 0.3f).Spread(1)).Dim(V.R(15, 100)));
-            D(RoofPixels, bar, 2, names[i], Cue.On(P.Hit(beats[i], 0.3f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 90)));
-            D(PenlightSweep, bar, 2, "Runner " + names[i], Cue.On(P.Wave(beats[i] * 2f, 0.1f, 0.2f, 0.4f).Spread(1)).Dim(V.R(35, 100)));
+            var beat = beats[i];
+            Hits(TotemBars, bar, beat, 0, 85);
+            Hits(Lasers, bar, beat, 25, 100);
+            Hits(ApronBars, bar, beat, 0, 85).Sym().Across(1);
+            Hits(PixelBars, bar, beat, 0, 100).Sym().Across(1);
+            Hits(Flashers, bar, beat, 0, 100);
+            Hits(Sign, bar, beat, 20, 100);
+            Hits(StageEdge, bar, beat, 0, 90).Sym().Across(1);
+            Hits(RoofPixels, bar, beat, 0, 90).Sym().Across(1);
+            Dim(Halo, bar, 2, Fx.Lit(100, 25)).Every(beat * 2f, beat * 1.1f).Fade(beat * 0.1f, beat * 0.6f).Across(1);
+            Dim(RingGlow, bar, 2, Fx.Lit(100, 15)).Every(beat * 2f, beat * 1.1f).Fade(beat * 0.1f, beat * 0.6f).Across(1);
+            Dim(PenlightSweep, bar, 2, Fx.Lit(100, 35)).Every(beat * 2f, beat * 1.4f).Fade(beat * 0.2f, beat * 0.8f).Across(1);
         }
 
-        C(TotemBars, b, 8, "White", Ink.White);
-        C(ApronBars, b, 8, "White", Ink.White);
-        C(PixelBars, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
-        C(Flashers, b, 8, "White", Ink.White);
-        foreach (var glowing in new[] { Sign, StageEdge, RingGlow, RoofPixels })
+        Color(TotemBars, b, 8, Ink.White);
+        Color(ApronBars, b, 8, Ink.White);
+        Color(PixelBars, b, 8, Fx.Gradient(Ink.Blue, Ink.Ice, Ink.White));
+        Color(Flashers, b, 8, Ink.White);
+        foreach (var glowing in new[] { Sign, StageEdge, RingGlow, RoofPixels, PenlightSweep })
         {
-            C(glowing, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
+            Color(glowing, b, 8, Fx.Gradient(Ink.Blue, Ink.Ice, Ink.White));
         }
 
         // The panels hold back until the last bar.
-        C(StrobePanels, b + 7, 1, "White", Ink.White);
-        D(StrobePanels, b + 7, 1, "Sixteenths", Cue.On(P.Hit(0.25f, 0.3f, 0.3f)).Dim(V.R(0, 100)));
-        C(PenlightSweep, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
+        Color(StrobePanels, b + 7, 1, Ink.White);
+        Dim(StrobePanels, b + 7, 1, Fx.Lit(100)).Every(0.25f, 0.15f).Fade(0, 0.075f).Push();
 
-        C(CycPars, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.DeepBlue, Ink.Ice, Ink.White));
-        D(CycPars, b, 8, "Ramp", Cue.On(P.In(32, AlpsEaseType.InQuad)).Dim(V.R(35, 100)));
+        Color(CycPars, b, 8, Fx.Gradient(Ink.DeepBlue, Ink.Ice, Ink.White));
+        Climb(CycPars, AlpsEffectKind.Brightness, b, 8, Fx.Lit(35), Fx.Lit(100));
 
-        B(FrontWash, b, 8, "Medium", Cue.On().Cone(30, 100));
-        M(FrontWash, b, 8, "Lift Over The Crowd", Cue.On(P.In(32)).Sym().Move(V.R(45, 85), V.S(0, -35)));
-        C(FrontWash, b, 8, "Blue To White", Cue.On(P.In(32)).Gradient(Ink.Blue, Ink.Ice, Ink.White));
-        D(FrontWash, b, 8, "Ramp", Cue.On(P.In(32, AlpsEaseType.InQuad)).Dim(V.R(35, 85)));
+        Cone(FrontWash, b, 8, 30);
+        Climb(FrontWash, AlpsEffectKind.Move, b, 8, Fx.Aim(45, V.S(0, -35)), Fx.Aim(85, V.S(0, -35)), true);
+        Color(FrontWash, b, 8, Fx.Gradient(Ink.Blue, Ink.Ice, Ink.White));
+        Climb(FrontWash, AlpsEffectKind.Brightness, b, 8, Fx.Lit(35), Fx.Lit(85));
 
         SideAcross(b, 8);
-        C(SideWash, b, 8, "Blue", Ink.Blue);
-        D(SideWash, b, 8, 60);
+        Color(SideWash, b, 8, Ink.Blue);
+        Dim(SideWash, b, 8, 60);
 
-        C(Blinders, b + 6, 2, "Warm", Ink.Warm);
-        D(Blinders, b + 6, 2, "Swell", Cue.On(P.In(8, AlpsEaseType.InExpo)).Dim(V.R(0, 100)));
+        // The blinders swell over the last three beats.
+        Color(Blinders, b + 7.25f, 0.75f, Ink.Warm);
+        Dim(Blinders, b + 7.25f, 0.75f, Fx.Lit(100)).Fade(3);
+    }
+
+    /// <summary>A pulse for two bars: a hit every <paramref name="beats"/> beats, up to <paramref name="high"/> and down to <paramref name="low"/>.</summary>
+    private AlpsNote Hits(string target, float bar, float beats, float low, float high)
+    {
+        return Dim(target, bar, 2, Fx.Lit(high, low)).Every(beats, beats * 0.6f).Fade(0, beats * 0.3f).Push();
     }
 
     // --- 65: Drop C -----------------------------------------------------------------------
@@ -824,82 +910,82 @@ public sealed class AlpsDemoShow
     {
         Flash(b);
 
-        C(Blinders, b, 8, "Warm", Ink.Warm);
-        D(Blinders, b, 8, "Every Other Bar", Cue.On(P.Hit(8, 0.03f, 0.2f)).Dim(V.R(0, 100)));
+        Color(Blinders, b, 8, Ink.Warm);
+        Dim(Blinders, b, 8, Fx.Lit(100)).Every(8, 1.84f).Fade(0, 1.6f).Push();
 
-        B(MidSpots, b, 8, "Beam", Cue.On().Cone(6, 130));
-        M(MidSpots, b, 8, "Ellipse", Cue.On(P.Saw(2).Spread(1)).Circle(40, 0, 32, aspect: 1.6f));
-        C(MidSpots, b, 8, "White", Ink.White);
-        D(MidSpots, b, 8, 100);
+        Cone(MidSpots, b, 8, 6);
+        Move(MidSpots, b, 8, Fx.Circle(40, 0, 32, 1.6f)).Every(2).Fade(0.5f).Across(1);
+        Color(MidSpots, b, 8, Ink.White);
+        Dim(MidSpots, b, 8, 100);
 
-        B(BackSpots, b, 8, "Beam", Cue.On().Cone(9, 120));
-        M(BackSpots, b, 8, "Fly Out", Cue.On(P.Wave(2, 0.6f, 0f, 0.4f, AlpsEaseType.OutCubic).Spread(1)).Reverse()
-            .Move(V.R(15, 88), 0, blackout: true));
-        C(BackSpots, b, 8, "Red", Ink.Red);
-        D(BackSpots, b, 8, 100);
+        Cone(BackSpots, b, 8, 9);
+        Move(BackSpots, b, 8, Fx.TiltSwing(15, 88, 0).Blackout()).Every(2).Fade(1.2f, 0.8f).Push().Reverse().Across(1);
+        Color(BackSpots, b, 8, Ink.Red);
+        Dim(BackSpots, b, 8, 100);
 
-        B(FloorSpots, b, 8, "Needle", Cue.On().Cone(5, 140));
-        M(FloorSpots, b, 8, "Cross Fast", Cue.On(P.Wave(2)).Move(42, V.R(-60, 60)).Move(42, V.R(60, -60)));
-        C(FloorSpots, b, 8, "White", Ink.White);
-        D(FloorSpots, b, 8, 100);
-        F(FloorSpots, b, 8, "Flicker", Cue.On().Flicker(16, 0.45f));
+        Cone(FloorSpots, b, 8, 5);
+        Move(FloorSpots, b, 8, Fx.Swing(42, 0, 0, V.OE(-60, 60))).Every(2).Fade(1, 1);
+        Color(FloorSpots, b, 8, Ink.White);
+        Dim(FloorSpots, b, 8, 100);
+        Flicker(FloorSpots, b, 8, Fx.Flicker(16, 0.45f));
 
         TotemsUp(b, 8);
-        C(TotemSpots, b, 8, "Red", Ink.Red);
-        D(TotemSpots, b, 8, "Strobe", Strobe(0.5f));
+        Color(TotemSpots, b, 8, Ink.Red);
+        Strobe(TotemSpots, b, 8, 0.5f);
 
-        B(Halo, b, 8, "Medium", Cue.On().Cone(12, 110));
-        M(Halo, b, 8, "Nod", Cue.On(P.Wave(4).Spread(0.5f)).Move(V.R(50, 15), 0));
-        C(Halo, b, 8, "White / Red", Cue.On(P.Saw(1)).ColorSteps(Ink.White, Ink.Red));
-        D(Halo, b, 8, "Random Strobe", Strobe(0.55f));
+        Cone(Halo, b, 8, 12);
+        Move(Halo, b, 8, Fx.TiltSwing(50, 15, 0)).Every(4).Fade(2, 2).Across(0.5f);
+        Color(Halo, b, 8, Fx.Colors(Ink.White, Ink.Red)).Every(1);
+        Strobe(Halo, b, 8, 0.55f);
 
         SideAcross(b, 8);
-        C(SideWash, b, 8, "Red", Ink.Red);
-        D(SideWash, b, 8, 90);
+        Color(SideWash, b, 8, Ink.Red);
+        Dim(SideWash, b, 8, 90);
 
         FrontOverCrowd(b, 8, 4);
-        C(FrontWash, b, 8, "Red", Ink.Red);
-        D(FrontWash, b, 8, 75);
+        Color(FrontWash, b, 8, Ink.Red);
+        Dim(FrontWash, b, 8, 75);
 
         // Round cones instead of fans: six tunnels over the crowd that open on the kick, their
         // beams going round once a bar.
-        B(Lasers, b, 8, "Tunnels Snap Open", Cue.On(P.Hit(1, 0.1f, 0.6f)).Cone(V.R(5, 14), LaserReach).Laser(flatness: 0, beams: 12, thickness: 10, spinBeats: 4));
-        M(Lasers, b, 8, "Nod", Cue.On(P.Wave(4).Spread(1)).Sym().Move(V.R(-18, -4), 0));
-        C(Lasers, b, 8, "White / Red", Cue.On(P.Saw(2)).ColorSteps(Ink.White, Ink.Red));
-        D(Lasers, b, 8, 100);
+        Cone(Lasers, b, 8, Fx.Sway(14, 5)).Every(1, 0.7f).Fade(0, 0.6f).Push();
+        Laser(Lasers, b, 8, Fx.Laser(0, 12, 10, 4));
+        Move(Lasers, b, 8, Fx.TiltSwing(-18, -4, 0)).Every(4).Fade(2, 2).Sym().Across(1);
+        Color(Lasers, b, 8, Fx.Colors(Ink.White, Ink.Red)).Every(2);
+        Dim(Lasers, b, 8, 100);
 
-        C(CycPars, b, 8, "Red / White", Cue.On(P.Saw(1).Spread(0.5f)).ColorSteps(Ink.Red, Ink.White));
-        D(CycPars, b, 8, "Kick", Kick(60, 95));
+        Color(CycPars, b, 8, Fx.Colors(Ink.Red, Ink.White)).Every(1).Across(0.5f);
+        Kick(CycPars, b, 8, 60, 95);
 
-        C(TotemBars, b, 8, "White", Ink.White);
-        D(TotemBars, b, 8, "Sixteenths, By Chance", Cue.On(P.Hit(0.25f, 0.4f, 0.2f).Fire(0.5f)).Dim(V.R(0, 85)));
+        Color(TotemBars, b, 8, Ink.White);
+        Dim(TotemBars, b, 8, Fx.Sparkle(3, Seed(TotemBars, AlpsEffectKind.Brightness, b), 85)).Every(0.25f, 0.15f).Fade(0, 0.05f).Push();
 
-        C(ApronBars, b, 8, "Red", Ink.Red);
-        D(ApronBars, b, 8, "Run Out", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 95)));
+        Color(ApronBars, b, 8, Ink.Red);
+        Dim(ApronBars, b, 8, Fx.Lit(95)).Every(1, 0.5f).Fade(0, 0.3f).Push().Sym().Across(1);
 
-        C(PixelBars, b, 8, "White / Red", Cue.On(P.Saw(1)).ColorSteps(Ink.White, Ink.Red));
-        D(PixelBars, b, 8, "Sparks", Cue.On(P.Hit(0.25f, 0.4f, 0.2f).Fire(0.4f)).Dim(V.R(0, 100)));
+        Color(PixelBars, b, 8, Fx.Colors(Ink.White, Ink.Red)).Every(1);
+        Dim(PixelBars, b, 8, Fx.Sparkle(19, Seed(PixelBars, AlpsEffectKind.Brightness, b))).Every(0.25f, 0.15f).Fade(0, 0.05f).Push();
 
-        C(Flashers, b, 8, "White", Ink.White);
-        D(Flashers, b, 8, "Sixteenths, By Chance", Cue.On(P.Hit(0.25f, 0.4f, 0.2f).Fire(0.35f)).Dim(V.R(0, 100)));
+        Color(Flashers, b, 8, Ink.White);
+        Dim(Flashers, b, 8, Fx.Sparkle(3, Seed(Flashers, AlpsEffectKind.Brightness, b))).Every(0.25f, 0.15f).Fade(0, 0.05f).Push();
 
-        C(StrobePanels, b, 8, "White", Ink.White);
-        D(StrobePanels, b, 8, "Up The Towers, Every Bar", Cue.On(P.Hit(4, 0.04f, 0.25f).Delay(0.08f)).Sym().Reverse().Dim(V.R(0, 100)));
+        Color(StrobePanels, b, 8, Ink.White);
+        Dim(StrobePanels, b, 8, Fx.Lit(100)).Every(4, 1.16f).Fade(0, 1).Push().Lag(0.08f).Sym().Reverse();
 
-        C(Sign, b, 8, "White / Red", Cue.On(P.Saw(1)).ColorSteps(Ink.White, Ink.Red));
-        D(Sign, b, 8, "Sparks", Cue.On(P.Hit(0.25f, 0.4f, 0.2f).Fire(0.5f)).Dim(V.R(20, 100)));
+        Color(Sign, b, 8, Fx.Colors(Ink.White, Ink.Red)).Every(1);
+        Dim(Sign, b, 8, Fx.Sparkle(2, Seed(Sign, AlpsEffectKind.Brightness, b))).Every(0.25f, 0.15f).Fade(0, 0.05f).Push();
 
-        C(StageEdge, b, 8, "Red", Ink.Red);
-        D(StageEdge, b, 8, "Run Out", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Sym().Dim(V.R(0, 95)));
+        Color(StageEdge, b, 8, Ink.Red);
+        Dim(StageEdge, b, 8, Fx.Lit(95)).Every(1, 0.5f).Fade(0, 0.3f).Push().Sym().Across(1);
 
-        C(RingGlow, b, 8, "White / Red", Cue.On(P.Saw(1)).ColorSteps(Ink.White, Ink.Red));
-        D(RingGlow, b, 8, "Two Runners, Fast", Cue.On(P.Wave(1, 0.05f, 0.15f, 0.3f).Spread(2)).Dim(V.R(0, 100)));
+        Color(RingGlow, b, 8, Fx.Colors(Ink.White, Ink.Red)).Every(1);
+        Dim(RingGlow, b, 8, Fx.Lit(100)).Every(1, 0.5f).Fade(0.05f, 0.3f).Across(2);
 
-        C(RoofPixels, b, 8, "White / Red", Cue.On(P.Saw(1)).ColorSteps(Ink.White, Ink.Red));
-        D(RoofPixels, b, 8, "Sparks", Cue.On(P.Hit(0.25f, 0.4f, 0.2f).Fire(0.3f)).Dim(V.R(0, 90)));
+        Color(RoofPixels, b, 8, Fx.Colors(Ink.White, Ink.Red)).Every(1);
+        Dim(RoofPixels, b, 8, Fx.Sparkle(58, Seed(RoofPixels, AlpsEffectKind.Brightness, b), 90)).Every(0.25f, 0.15f).Fade(0, 0.05f).Push();
 
-        C(PenlightSweep, b, 8, "Red / White", Cue.On(P.Saw(1)).ColorSteps(Ink.Red, Ink.White));
-        D(PenlightSweep, b, 8, "Run Out", Cue.On(P.Wave(2, 0.1f, 0.2f, 0.4f).Spread(1)).Sym().Dim(V.R(0, 100)));
+        Color(PenlightSweep, b, 8, Fx.Colors(Ink.Red, Ink.White)).Every(1);
+        Dim(PenlightSweep, b, 8, Fx.Lit(100)).Every(2, 1.4f).Fade(0.2f, 0.8f).Sym().Across(1);
     }
 
     // --- 73 and 97: Rainbow ---------------------------------------------------------------
@@ -908,236 +994,278 @@ public sealed class AlpsDemoShow
     {
         Flash(b);
 
-        C(Blinders, b, 8, "Warm", Ink.Warm);
-        D(Blinders, b, 6, "Every Other Bar", Cue.On(P.Hit(8, 0.03f, 0.2f)).Dim(V.R(0, 100)));
-        D(Blinders, b + 6, 2, "Every Bar", Cue.On(P.Hit(4, 0.03f, 0.25f)).Dim(V.R(0, 100)));
+        Color(Blinders, b, 8, Ink.Warm);
+        Dim(Blinders, b, 6, Fx.Lit(100)).Every(8, 1.84f).Fade(0, 1.6f).Push();
+        Dim(Blinders, b + 6, 2, Fx.Lit(100)).Every(4, 1.12f).Fade(0, 1).Push();
 
-        B(MidSpots, b, 8, "Beam", Cue.On().Cone(8, 120));
-        M(MidSpots, b, 8, "Loops", Cue.On(P.Wave(4).Spread(1)).Move(V.R(70, 20), V.R(-50, 50)));
-        C(MidSpots, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(MidSpots, b, 8, 100);
+        Cone(MidSpots, b, 8, 8);
+        Move(MidSpots, b, 8, Fx.Circle(45, 0, 25, 2)).Every(4).Fade(1).Across(1);
+        Color(MidSpots, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(MidSpots, b, 8, 100);
 
-        B(BackSpots, b, 8, "Gobo Spin", Cue.On().Cone(11, 120).Gobo(2, 36, false, 7));
-        M(BackSpots, b, 8, "Big Circle", Cue.On(P.Saw(4).Spread(1)).Sym().Circle(50, 0, 34));
-        C(BackSpots, b, 8, "Rainbow", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Rainbow));
-        D(BackSpots, b, 8, 100);
+        Cone(BackSpots, b, 8, 11);
+        Gobo(BackSpots, b, 8, Fx.Gobo(2, 36, 7));
+        Move(BackSpots, b, 8, Fx.Circle(50, 0, 34)).Every(4).Fade(1).Sym().Across(1);
+        Color(BackSpots, b, 8, Fx.Gradient(Ink.Rainbow)).Every(8).Across(1);
+        Dim(BackSpots, b, 8, 100);
 
-        B(FloorSpots, b, 8, "Needle", Cue.On().Cone(5, 140));
-        M(FloorSpots, b, 8, "Fan Snaps", Cue.On(P.Wave(2, 0.5f, 0f, 0.5f, AlpsEaseType.OutBack)).Sym().Move(V.SR(0, 5, 0, 55), 90));
-        C(FloorSpots, b, 8, "Rainbow", Cue.On(P.Saw(2).Spread(1)).Gradient(Ink.Rainbow));
-        D(FloorSpots, b, 8, 100);
+        // The fan snaps open and shut on every beat.
+        Cone(FloorSpots, b, 8, 5);
+        Alternate(FloorSpots, AlpsEffectKind.Move, b, 8, 1, Fx.Aim(V.S(0, 55), 90), Fx.Aim(V.S(0, 5), 90), push: true, symmetric: true);
+        Color(FloorSpots, b, 8, Fx.Gradient(Ink.Rainbow)).Every(2).Across(1);
+        Dim(FloorSpots, b, 8, 100);
 
-        B(TotemSpots, b, 8, "Needle", Cue.On().Cone(4, 140));
-        M(TotemSpots, b, 8, "Fans", Cue.On(P.Wave(4).Spread(0.5f)).Sym().Move(V.R(35, 2), V.S(5, 35)));
-        C(TotemSpots, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(TotemSpots, b, 8, 100);
+        Cone(TotemSpots, b, 8, 4);
+        Move(TotemSpots, b, 8, Fx.TiltSwing(35, 2, V.S(5, 35))).Every(4).Fade(2, 2).Sym().Across(0.5f);
+        Color(TotemSpots, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(TotemSpots, b, 8, 100);
 
-        B(Halo, b, 8, "Medium", Cue.On().Cone(14, 110));
-        M(Halo, b, 8, "Nod", Cue.On(P.Wave(2).Spread(1)).Move(V.R(15, 55), 0));
-        C(Halo, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(Halo, b, 8, "Three Runners", Cue.On(P.Wave(1, 0.05f, 0.2f, 0.3f).Spread(3)).Dim(V.R(40, 100)));
+        Cone(Halo, b, 8, 14);
+        Move(Halo, b, 8, Fx.TiltSwing(15, 55, 0)).Every(2).Fade(1, 1).Across(1);
+        Color(Halo, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(Halo, b, 8, Fx.Lit(100, 40)).Every(1, 0.55f).Fade(0.05f, 0.3f).Across(3);
 
         SideAcross(b, 8);
-        C(SideWash, b, 8, "Rainbow", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Rainbow));
-        D(SideWash, b, 8, 90);
+        Color(SideWash, b, 8, Fx.Gradient(Ink.Rainbow)).Every(8).Across(1);
+        Dim(SideWash, b, 8, 90);
 
         FrontOverCrowd(b, 8, 4);
-        C(FrontWash, b, 8, "Rainbow", Cue.On(P.Saw(8).Spread(1)).Gradient(Ink.Rainbow));
-        D(FrontWash, b, 8, 75);
+        Color(FrontWash, b, 8, Fx.Gradient(Ink.Rainbow)).Every(8).Across(1);
+        Dim(FrontWash, b, 8, 75);
 
         // A fan is the same one a half turn on, so a pan that runs from -90 to 90 turns it for good.
-        B(Lasers, b, 8, "Wide Fan", Cue.On().Cone(38, LaserReach));
-        M(Lasers, b, 8, "Propellers", Cue.On(P.Saw(8).Spread(1)).Sym().Move(0, V.R(-90, 90)));
-        C(Lasers, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(Lasers, b, 8, 100);
+        Cone(Lasers, b, 8, 38);
+        Laser(Lasers, b, 8, Fx.Laser());
+        Move(Lasers, b, 8, Fx.PanSwing(0, -90, 90)).Every(8).Fade(8).Sym().Across(1);
+        Color(Lasers, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(Lasers, b, 8, 100);
 
-        C(CycPars, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(CycPars, b, 8, "Kick", Kick(65, 100));
+        Color(CycPars, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Kick(CycPars, b, 8, 65, 100);
 
-        C(TotemBars, b, 8, "Rainbow", Cue.On(P.Saw(2).Spread(1)).Gradient(Ink.Rainbow));
-        D(TotemBars, b, 8, "Kick", Kick(20, 85));
+        Color(TotemBars, b, 8, Fx.Gradient(Ink.Rainbow)).Every(2).Across(1);
+        Kick(TotemBars, b, 8, 20, 85);
 
-        C(ApronBars, b, 8, "Rainbow", Cue.On(P.Saw(2).Spread(1)).Gradient(Ink.Rainbow));
-        D(ApronBars, b, 8, "Run", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Dim(V.R(20, 95)));
+        Color(ApronBars, b, 8, Fx.Gradient(Ink.Rainbow)).Every(2).Across(1);
+        Dim(ApronBars, b, 8, Fx.Lit(95, 20)).Every(1, 0.5f).Fade(0, 0.3f).Push().Across(1);
 
-        C(PixelBars, b, 8, "Rainbow", Cue.On(P.Saw(2).Spread(1)).Gradient(Ink.Rainbow));
-        D(PixelBars, b, 8, "Kick", Kick(45, 100));
+        Color(PixelBars, b, 8, Fx.Gradient(Ink.Rainbow)).Every(2).Across(1);
+        Kick(PixelBars, b, 8, 45, 100);
 
-        C(Flashers, b, 8, "Rainbow", Cue.On(P.Saw(2).Spread(1)).Gradient(Ink.Rainbow));
-        D(Flashers, b, 8, "Run", Cue.On(P.Hit(1, 0.1f, 0.4f).Spread(1)).Dim(V.R(0, 100)));
+        Color(Flashers, b, 8, Fx.Gradient(Ink.Rainbow)).Every(2).Across(1);
+        Dim(Flashers, b, 8, Fx.Lit(100)).Every(1, 0.5f).Fade(0, 0.4f).Push().Across(1);
 
         // The blinders hit on every other bar, and the panels on the bars between.
-        C(StrobePanels, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(StrobePanels, b, 8, "The Other Bars", Cue.On(P.Hit(8, 0.03f, 0.2f)).Dim(V.R(0, 100), offset: 0.5f));
+        Color(StrobePanels, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(StrobePanels, b + 1, 7, Fx.Lit(100)).Every(8, 1.84f).Fade(0, 1.6f).Push();
 
-        C(Sign, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(0.5f)).Gradient(Ink.Rainbow));
-        D(Sign, b, 8, "Kick", Kick(50, 100));
+        Color(Sign, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(0.5f);
+        Kick(Sign, b, 8, 50, 100);
 
-        C(StageEdge, b, 8, "Rainbow", Cue.On(P.Saw(2).Spread(1)).Gradient(Ink.Rainbow));
-        D(StageEdge, b, 8, "Run", Cue.On(P.Hit(1, 0.2f, 0.3f).Spread(1)).Dim(V.R(20, 95)));
+        Color(StageEdge, b, 8, Fx.Gradient(Ink.Rainbow)).Every(2).Across(1);
+        Dim(StageEdge, b, 8, Fx.Lit(95, 20)).Every(1, 0.5f).Fade(0, 0.3f).Push().Across(1);
 
-        C(RingGlow, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(RingGlow, b, 8, "Three Runners", Cue.On(P.Wave(1, 0.05f, 0.2f, 0.3f).Spread(3)).Dim(V.R(30, 100)));
+        Color(RingGlow, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(RingGlow, b, 8, Fx.Lit(100, 30)).Every(1, 0.55f).Fade(0.05f, 0.3f).Across(3);
 
-        C(RoofPixels, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(2)).Gradient(Ink.Rainbow));
-        D(RoofPixels, b, 8, "Wave", Cue.On(P.Wave(2).Spread(2)).Dim(V.R(30, 90)));
+        Color(RoofPixels, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(2);
+        Dim(RoofPixels, b, 8, Fx.Lit(90, 30)).Every(2).Fade(1, 1).Across(2);
 
-        C(PenlightSweep, b, 8, "Rainbow", Cue.On(P.Saw(4).Spread(1)).Gradient(Ink.Rainbow));
-        D(PenlightSweep, b, 8, "Wave", Cue.On(P.Wave(2).Spread(1)).Dim(V.R(60, 100)));
+        Color(PenlightSweep, b, 8, Fx.Gradient(Ink.Rainbow)).Every(4).Across(1);
+        Dim(PenlightSweep, b, 8, Fx.Lit(100, 60)).Every(2).Fade(1, 1).Across(1);
     }
 
     // --- 81: Bridge -----------------------------------------------------------------------
-    // Half time: these clips carry their own tempo of 64 BPM, so their beats are twice as long.
+    // Half time: the music stays at 128 BPM, and the lights move at half its pace, so every
+    // interval and fade here is twice what it would be in a drop.
     private void Bridge(float b)
     {
-        const float half = Bpm / 2f;
+        Cone(BackSpots, b, 8, 16);
+        Move(BackSpots, b, 8, Fx.TiltSwing(82, 44, 0)).Every(8).Fade(4, 4);
+        Color(BackSpots, b, 8, Ink.Blue);
+        Dim(BackSpots, b, 8, 110);
 
-        B(BackSpots, b, 8, "Beam", Cue.On().Cone(16, 120));
-        M(BackSpots, b, 8, "Wall", Cue.On(P.Wave(4)).Tempo(half).Move(V.R(82, 44), 0));
-        C(BackSpots, b, 8, "Blue", Ink.Blue);
-        D(BackSpots, b, 8, 110);
+        // The same wall half a cycle late: its rhythm started four beats before the note.
+        Cone(MidSpots, b, 8, 16);
+        Move(MidSpots, b, 8, Fx.TiltSwing(82, 44, 0)).Every(8).Fade(4, 4).ClipIn(4);
+        Color(MidSpots, b, 8, Ink.Azure);
+        Dim(MidSpots, b, 8, 110);
 
-        B(MidSpots, b, 8, "Beam", Cue.On().Cone(16, 120));
-        M(MidSpots, b, 8, "Wall, Half A Cycle Late", Cue.On(P.Wave(4)).Tempo(half).Move(V.R(82, 44), 0, offset: 0.5f));
-        C(MidSpots, b, 8, "Azure", Ink.Azure);
-        D(MidSpots, b, 8, 110);
+        Cone(FloorSpots, b, 8, 3);
+        Move(FloorSpots, b, 8, Fx.Aim(0, 0));
+        Color(FloorSpots, b, 8, Ink.White);
+        Dim(FloorSpots, b, 8, Fx.Lit(100)).Every(4, 3).Fade(0, 2.8f).Push().Lag(0.5f).Sym().Running();
 
-        B(FloorSpots, b, 8, "Thread", Cue.On().Cone(3, 160));
-        M(FloorSpots, b, 8, "Straight Up", Cue.On().Move(0, 0));
-        C(FloorSpots, b, 8, "White", Ink.White);
-        D(FloorSpots, b, 8, "Slow Hits", Cue.On(P.Hit(2, 0.05f, 0.7f).Delay(0.25f)).Sym().Tempo(half).Dim(V.R(0, 100)));
+        Cone(Halo, b, 8, 8);
+        Move(Halo, b, 8, Fx.Aim(0, 0));
+        Color(Halo, b, 8, Ink.DeepBlue);
+        Dim(Halo, b, 8, 55);
 
-        B(Halo, b, 8, "Pencil", Cue.On().Cone(8, 120));
-        M(Halo, b, 8, "Straight Down", Cue.On().Move(0, 0));
-        C(Halo, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(Halo, b, 8, 55);
+        Color(CycPars, b, 8, Ink.Violet);
+        Dim(CycPars, b, 8, 55);
 
-        C(CycPars, b, 8, "Violet", Ink.Violet);
-        D(CycPars, b, 8, 55);
+        // The fan breathes wider and narrower, its many thin beams going slowly round.
+        Cone(Lasers, b, 8, Fx.Sway(44, 26)).Every(16).Fade(8, 8);
+        Laser(Lasers, b, 8, Fx.Laser(90, 24, 6, 32));
+        Move(Lasers, b, 8, Fx.TiltSwing(2, -24, 0)).Every(16).Fade(8, 8).Lag(1).Sym().Running();
+        Color(Lasers, b, 8, Ink.Azure);
+        // From dark: a 32nd after the rainbow's lasers stop.
+        Dim(Lasers, b + Cut, 8 - Cut, Fx.Lit(85)).Fade(8, 4);
 
-        // The fan bows into a shallow arch and back, with more and thinner beams than it has.
-        B(Lasers, b, 8, "Breathing Fan, Bowing", Cue.On(P.Wave(8)).Tempo(half).Cone(V.R(26, 44), LaserReach)
-            .Laser(flatness: V.R(100, 82), beams: 24, thickness: 6, spinBeats: 16));
-        M(Lasers, b, 8, "Ceiling Comes Down", Cue.On(P.Wave(8).Delay(0.5f)).Sym().Tempo(half).Move(V.R(2, -24), 0));
-        C(Lasers, b, 8, "Azure", Ink.Azure);
-        D(Lasers, b, 8, "Glow", Cue.On().Dim(85, fadeIn: 4, fadeOut: 2));
+        Color(TotemBars, b, 8, Ink.Blue);
+        Dim(TotemBars, b, 8, Fx.Lit(75)).Every(4, 2.6f).Fade(0, 2.4f).Push();
 
-        C(TotemBars, b, 8, "Blue", Ink.Blue);
-        D(TotemBars, b, 8, "Slow Hits", Cue.On(P.Hit(2, 0.05f, 0.6f)).Tempo(half).Dim(V.R(0, 75)));
+        Color(ApronBars, b, 8, Ink.DeepBlue);
+        Dim(ApronBars, b, 8, Fx.Lit(55, 20)).Every(8).Fade(4, 4).Sym().Across(0.5f);
 
-        C(ApronBars, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(ApronBars, b, 8, "Breathe", Cue.On(P.Wave(4).Spread(0.5f)).Sym().Tempo(half).Dim(V.R(20, 55)));
+        Color(PixelBars, b, 8, Ink.Azure);
+        Dim(PixelBars, b, 8, Fx.Lit(80)).Every(8, 4.8f).Fade(0.64f, 4).Across(2);
 
-        C(PixelBars, b, 8, "Azure", Ink.Azure);
-        D(PixelBars, b, 8, "Slow Comets", Cue.On(P.Wave(4, 0.08f, 0.02f, 0.5f).Spread(2)).Tempo(half).Dim(V.R(0, 80)));
+        // A note on the ball's gobo lane turns it, here faster than it turns on its own.
+        Gobo(MirrorBall, b, 8, Fx.Turn(48));
+        Color(MirrorBall, b, 8, Ink.Ice);
+        Dim(MirrorBall, b, 8, Fx.Lit(100)).Fade(8, 4);
 
-        // A clip on the ball's beam lane turns it, here faster than it turns on its own.
-        B(MirrorBall, b, 8, "Turn Faster", Cue.On().Tempo(half).Turn(24));
-        C(MirrorBall, b, 8, "Ice", Ink.Ice);
-        D(MirrorBall, b, 8, "Glow", Cue.On().Dim(100, fadeIn: 4, fadeOut: 2));
+        Color(Sign, b, 8, Ink.Azure);
+        Dim(Sign, b, 8, 45);
 
-        C(Sign, b, 8, "Azure", Ink.Azure);
-        D(Sign, b, 8, 45);
+        Color(StageEdge, b, 8, Ink.DeepBlue);
+        Dim(StageEdge, b, 8, Fx.Lit(70)).Every(8, 4.8f).Fade(0.64f, 4).Sym().Across(2);
 
-        C(StageEdge, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(StageEdge, b, 8, "Slow Comets", Cue.On(P.Wave(4, 0.08f, 0.02f, 0.5f).Spread(2)).Sym().Tempo(half).Dim(V.R(0, 70)));
+        Color(RingGlow, b, 8, Ink.DeepBlue);
+        Dim(RingGlow, b, 8, Fx.Lit(60, 15)).Every(8, 6.4f).Fade(2.4f, 3.2f).Across(1);
 
-        C(RingGlow, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(RingGlow, b, 8, "Slow Chase", Cue.On(P.Wave(4, 0.3f, 0.1f, 0.4f).Spread(1)).Tempo(half).Dim(V.R(15, 60)));
-
-        C(RoofPixels, b, 8, "Azure", Ink.Azure);
-        D(RoofPixels, b, 8, "Stars", Cue.On(P.Wave(1, 0.2f, 0.1f, 0.6f).Fire(0.05f)).Tempo(half).Dim(V.R(0, 70)));
+        Color(RoofPixels, b, 8, Ink.Azure);
+        Dim(RoofPixels, b, 8, Fx.Sparkle(10, Seed(RoofPixels, AlpsEffectKind.Brightness, b), 70)).Every(2, 1.8f).Fade(0.4f, 1.2f);
 
         SideAcross(b, 8);
-        C(SideWash, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(SideWash, b, 8, 65);
+        Color(SideWash, b, 8, Ink.DeepBlue);
+        Dim(SideWash, b, 8, 65);
 
-        C(PenlightRipple, b, 8, "Blue", Ink.Blue);
-        D(PenlightRipple, b, 8, "Slow Ripple", Cue.On(P.Wave(4, 0.3f, 0.1f, 0.5f).Spread(1)).Tempo(half).Dim(V.R(0, 85)));
+        Color(PenlightRipple, b, 8, Ink.Blue);
+        Dim(PenlightRipple, b, 8, Fx.Lit(85)).Every(8, 7.2f).Fade(2.4f, 4).Across(1);
     }
 
     // --- 89: what the last Drop A adds ------------------------------------------------------
     private void FinaleExtras(float b)
     {
         Flash(b);
-        F(MidSpots, b, 8, "Flicker", Cue.On().Flicker(18, 0.4f));
-        F(BackSpots, b, 8, "Flicker", Cue.On().Flicker(14, 0.35f));
-        C(PenlightRipple, b, 8, "White", Ink.White);
-        D(PenlightRipple, b, 8, "Fast Ripple", Cue.On(P.Hit(2, 0.1f, 0.5f).Spread(1)).Dim(V.R(0, 85)));
+        Flicker(MidSpots, b, 8, Fx.Flicker(18, 0.4f));
+        Flicker(BackSpots, b, 8, Fx.Flicker(14, 0.35f));
+        Color(PenlightRipple, b, 8, Ink.White);
+        Dim(PenlightRipple, b, 8, Fx.Lit(85)).Every(2, 1.2f).Fade(0, 1).Push().Across(1);
 
-        // The ball joins the last drop, turning fast, and the panels chatter through its last bar.
-        B(MirrorBall, b, 8, "Turn Fast", Cue.On().Turn(32));
-        C(MirrorBall, b, 8, "White", Ink.White);
-        D(MirrorBall, b, 8, "Kick", Kick(40, 100));
-        F(StrobePanels, b + 7, 1, "Chatter", Cue.On(P.Hit(0.25f, 0.3f, 0.3f)).Dim(V.R(0, 100)));
+        // The ball joins the last drop, turning fast, and the panels chatter through its last
+        // bar, a note over the one already on their lane.
+        Gobo(MirrorBall, b, 8, Fx.Turn(32));
+        Color(MirrorBall, b, 8, Ink.White);
+        Kick(MirrorBall, b, 8, 40, 100);
+        Dim(StrobePanels, b + 7, 1, Fx.Lit(100)).Every(0.25f, 0.15f).Fade(0, 0.075f).Push();
     }
 
     // --- 105: Outro -----------------------------------------------------------------------
-    // One last hit, then the beams gather on the middle of the deck and everything fades,
-    // the sign a letter at a time and the mirror ball last.
+    // One last hit, then the beams gather on the middle of the deck and everything fades, the
+    // patterns a step at a time, the sign a letter at a time and the mirror ball last.
     private void Outro(float b)
     {
         Flash(b);
-        C(Blinders, b, 2, "Warm", Ink.Warm);
-        D(Blinders, b, 2, "Last Hit", Cue.On(P.Out(8, AlpsEaseType.OutQuad)).Dim(V.R(0, 100)));
+        Color(Blinders, b, 2, Ink.Warm);
+        Dim(Blinders, b, 2, Fx.Lit(100)).Fade(0, 8).Push();
 
-        B(MidSpots, b, 6, "Tighten", Cue.On(P.In(16)).Cone(V.R(14, 4), 120));
-        M(MidSpots, b, 6, "Gather", Cue.On(P.In(16)).Sym().Move(V.R(50, 8), V.S(0, 40)));
-        C(MidSpots, b, 6, "Ice", Ink.Ice);
-        D(MidSpots, b, 6, "Fade", Cue.On().Dim(70, fadeOut: 12));
+        Cone(MidSpots, b, 6, Fx.Cone(4)).Fade(16);
+        Move(MidSpots, b, 6, Fx.Aim(8, V.S(0, 40))).Fade(16).Sym();
+        Color(MidSpots, b, 6, Ink.Ice);
+        Dim(MidSpots, b, 6, Fx.Lit(70)).Fade(0, 12);
 
-        B(BackSpots, b, 6, "Tighten", Cue.On(P.In(16)).Cone(V.R(14, 4), 120));
-        M(BackSpots, b, 6, "Gather", Cue.On(P.In(16)).Sym().Move(V.R(60, 15), V.S(0, 50)));
-        C(BackSpots, b, 6, "Blue", Ink.Blue);
-        D(BackSpots, b, 6, "Fade", Cue.On().Dim(70, fadeOut: 12));
+        Cone(BackSpots, b, 6, Fx.Cone(4)).Fade(16);
+        Move(BackSpots, b, 6, Fx.Aim(15, V.S(0, 50))).Fade(16).Sym();
+        Color(BackSpots, b, 6, Ink.Blue);
+        Dim(BackSpots, b, 6, Fx.Lit(70)).Fade(0, 12);
 
-        B(FloorSpots, b, 4, "Thread", Cue.On().Cone(4, 150));
-        M(FloorSpots, b, 4, "Straight Up", Cue.On().Move(0, 0));
-        C(FloorSpots, b, 4, "Blue", Ink.Blue);
-        D(FloorSpots, b, 4, "Fade", Cue.On().Dim(60, fadeOut: 8));
+        Cone(FloorSpots, b, 4, 4);
+        Move(FloorSpots, b, 4, Fx.Aim(0, 0)).Fade(2);
+        Color(FloorSpots, b, 4, Ink.Blue);
+        Dim(FloorSpots, b, 4, Fx.Lit(60)).Fade(0, 8);
 
-        B(Halo, b, 8, "Pencil", Cue.On().Cone(8, 120));
-        M(Halo, b, 8, "Straight Down", Cue.On().Move(0, 0));
-        C(Halo, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(Halo, b, 8, "Slow Chase, Fading", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.4f).Spread(1)).Dim(V.R(35, 75), fadeOut: 16));
+        Cone(Halo, b, 8, 8);
+        Move(Halo, b, 8, Fx.Aim(0, 0)).Fade(4);
+        Color(Halo, b, 8, Ink.DeepBlue);
+        Fading(b, 8, 4, (bar, bars, share) => Dim(Halo, bar, bars, Fx.Lit(75 * share, 35 * share)).Every(8, 6.4f).Fade(2.4f, 3.2f).Across(1));
 
-        B(Lasers, b, 6, "Close Up, Down To Four Beams", Cue.On(P.In(20)).Cone(V.R(40, 2), LaserReach).Laser(beams: V.R(16, 4)));
-        M(Lasers, b, 6, "Lift Away", Cue.On(P.In(20)).Move(V.R(-16, 12), 0));
-        C(Lasers, b, 6, "Blue", Ink.Blue);
-        D(Lasers, b, 6, "Fade", Cue.On().Dim(75, fadeOut: 12));
+        Climb(Lasers, AlpsEffectKind.Move, b, 6, Fx.Aim(-16, 0), Fx.Aim(12, 0));
+        Cone(Lasers, b, 6, Fx.Cone(2)).Fade(20);
+        Laser(Lasers, b, 6, Fx.Laser(beams: 4)).Fade(20);
+        Color(Lasers, b, 6, Ink.Blue);
+        Dim(Lasers, b, 6, Fx.Lit(75)).Fade(0, 12);
 
-        C(CycPars, b, 8, "Violet To Deep Blue", Cue.On(P.In(24)).Color(Ink.Violet, Ink.DeepBlue));
-        D(CycPars, b, 8, "Fade", Cue.On().Dim(60, fadeOut: 24));
+        Color(CycPars, b, 0.5f, Ink.Violet);
+        Color(CycPars, b + 0.5f, 7.5f, Ink.DeepBlue).Fade(24);
+        Dim(CycPars, b, 8, Fx.Lit(60)).Fade(0, 24);
 
-        C(TotemBars, b, 6, "Warm", Ink.Warm);
-        D(TotemBars, b, 6, "Twinkle, Fading", Cue.On(P.Wave(0.5f, 0.2f, 0.1f, 0.6f).Fire(0.12f)).Dim(V.R(0, 80), fadeOut: 8));
+        Color(TotemBars, b, 6, Ink.Warm);
+        Fading(b, 6, 3, (bar, bars, share) => Dim(TotemBars, bar, bars, Fx.Sparkle(1, Seed(TotemBars, AlpsEffectKind.Brightness, bar), 80 * share)).Every(0.5f, 0.45f).Fade(0.1f, 0.3f));
 
-        C(ApronBars, b, 6, "Deep Blue", Ink.DeepBlue);
-        D(ApronBars, b, 6, "Breathe, Fading", Cue.On(P.Wave(8).Spread(0.5f)).Sym().Dim(V.R(20, 55), fadeOut: 12));
+        Color(ApronBars, b, 6, Ink.DeepBlue);
+        Fading(b, 6, 3, (bar, bars, share) => Dim(ApronBars, bar, bars, Fx.Lit(55 * share, 20 * share)).Every(8).Fade(4, 4).Sym().Across(0.5f));
 
-        C(PixelBars, b, 6, "Blue", Ink.Blue);
-        D(PixelBars, b, 6, "Comet, Fading", Cue.On(P.Wave(8, 0.08f, 0.02f, 0.5f).Spread(1)).Dim(V.R(0, 70), fadeOut: 12));
+        Color(PixelBars, b, 6, Ink.Blue);
+        Fading(b, 6, 3, (bar, bars, share) => Dim(PixelBars, bar, bars, Fx.Lit(70 * share)).Every(8, 4.8f).Fade(0.64f, 4).Across(1));
 
-        C(Sign, b, 7, "Ice", Ink.Ice);
-        D(Sign, b, 7, "Out, Letter By Letter", Cue.On(P.Out(4).Delay(4)).Dim(V.R(0, 65)));
+        // The sign goes out a letter at a time: a dark note fading in from the lit one, each
+        // letter a bar after the one before it.
+        Color(Sign, b, 7, Ink.Ice);
+        Dim(Sign, b, 3, 65);
+        Dim(Sign, b + 3, 4, Fx.Lit(0)).Fade(4).Lag(4);
 
-        C(StageEdge, b, 6, "Deep Blue", Ink.DeepBlue);
-        D(StageEdge, b, 6, "Comets, Fading", Cue.On(P.Wave(8, 0.08f, 0.02f, 0.5f).Spread(1)).Sym().Dim(V.R(0, 60), fadeOut: 12));
+        Color(StageEdge, b, 6, Ink.DeepBlue);
+        Fading(b, 6, 3, (bar, bars, share) => Dim(StageEdge, bar, bars, Fx.Lit(60 * share)).Every(8, 4.8f).Fade(0.64f, 4).Sym().Across(1));
 
-        C(RingGlow, b, 8, "Deep Blue", Ink.DeepBlue);
-        D(RingGlow, b, 8, "Slow Chase, Fading", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.4f).Spread(1)).Dim(V.R(10, 60), fadeOut: 16));
+        Color(RingGlow, b, 8, Ink.DeepBlue);
+        Fading(b, 8, 4, (bar, bars, share) => Dim(RingGlow, bar, bars, Fx.Lit(60 * share, 10 * share)).Every(8, 6.4f).Fade(2.4f, 3.2f).Across(1));
 
-        C(RoofPixels, b, 8, "Ice", Ink.Ice);
-        D(RoofPixels, b, 8, "Stars, Fading", Cue.On(P.Wave(2, 0.2f, 0.1f, 0.6f).Fire(0.06f)).Dim(V.R(0, 70), fadeOut: 16));
+        Color(RoofPixels, b, 8, Ink.Ice);
+        Fading(b, 8, 4, (bar, bars, share) => Dim(RoofPixels, bar, bars, Fx.Sparkle(12, Seed(RoofPixels, AlpsEffectKind.Brightness, bar), 70 * share)).Every(2, 1.8f).Fade(0.4f, 1.2f));
 
-        C(MirrorBall, b, 8, "Ice To Deep Blue", Cue.On(P.In(24)).Color(Ink.Ice, Ink.DeepBlue));
-        D(MirrorBall, b, 8, "Fade", Cue.On().Dim(100, fadeIn: 4, fadeOut: 16));
+        Color(MirrorBall, b, 0.5f, Ink.Ice);
+        Color(MirrorBall, b + 0.5f, 7.5f, Ink.DeepBlue).Fade(24);
+        Dim(MirrorBall, b, 8, Fx.Lit(100)).Fade(4, 16);
 
         FrontOnStage(b, 4);
-        C(FrontWash, b, 4, "Warm", Ink.Warm);
-        D(FrontWash, b, 4, "Fade", Cue.On().Dim(60, fadeOut: 12));
+        Color(FrontWash, b, 4, Ink.Warm);
+        Dim(FrontWash, b, 4, Fx.Lit(60)).Fade(0, 12);
 
-        C(PenlightRipple, b, 8, "Blue", Ink.Blue);
-        D(PenlightRipple, b, 8, "Ripple, Fading", Cue.On(P.Wave(8, 0.3f, 0.1f, 0.5f).Spread(1)).Dim(V.R(0, 80), fadeOut: 16));
+        Color(PenlightRipple, b, 8, Ink.Blue);
+        Fading(b, 8, 4, (bar, bars, share) => Dim(PenlightRipple, bar, bars, Fx.Lit(80 * share)).Every(8, 7.2f).Fade(2.4f, 4).Across(1));
+    }
+}
+
+/// <summary>Lags worked out the way the old shared phase spread a wave over a group.</summary>
+public static class Spread
+{
+    /// <summary>The fixtures each sequence track drives, by track id, filled in as the show adds its tracks.</summary>
+    public static readonly Dictionary<int, int> FixtureCounts = new Dictionary<int, int>();
+
+    /// <summary>
+    /// Lags the note so its hits travel along the fixtures, the last order position
+    /// <paramref name="intervals"/> repeats behind the first, which is how many waves are
+    /// under way along the group at once. The rhythm is already going when the note starts,
+    /// so every fixture is on it from the first beat. Set order, symmetry and groups first.
+    /// </summary>
+    public static AlpsNote Across(this AlpsNote note, float intervals)
+    {
+        Enters(note, intervals);
+        return note.Repeats ? note.Running() : note;
+    }
+
+    /// <summary>
+    /// Lags the note as <see cref="Across"/> does, with its waves entering from the first
+    /// order position: each later one shows what was before until its first hit comes.
+    /// </summary>
+    public static AlpsNote Enters(this AlpsNote note, float intervals)
+    {
+        var fixtures = FixtureCounts.TryGetValue(note.track, out var count) ? count : 1;
+        var positions = AlpsShowLayout.SpreadPositions(note.symmetric, fixtures, Mathf.Max(1, note.fixtureGroupSize));
+        note.lag = (note.Repeats ? note.repeat : note.length) * intervals / positions;
+        return note;
     }
 }
