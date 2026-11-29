@@ -1,6 +1,8 @@
 # Adzuki Live Performance System Test Fixtures
 
-`PreviewSmoke.unity` and `PreviewSmoke.playable` are committed fixtures used by the Level 3/4 EditMode tests.
+`PreviewSmoke.unity` and `PreviewSmoke.playable` are committed fixtures used by the Level 3/4 EditMode tests: a show track whose sequence has a base track and an accent track, both bound to the scene's container.
+
+`LegacyPingPong.playable` is the PreviewSmoke timeline as it was before shows became notes, with old ALPS Lighting Tracks saved before the wave shares. The tests of the old model's serialization upgrades load it.
 
 To inspect the same fixture manually:
 

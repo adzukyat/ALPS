@@ -40,7 +40,7 @@ namespace AdzukiSoft.ALPS.Editor
             var view = new VisualElement { name = "penlight-area" };
             view.AddToClassList("alps-root");
             view.AddToClassList("alps-root--component");
-            var styleSheet = AlpsStyleSheets.Load(AlpsClipInspectorView.StyleSheetName);
+            var styleSheet = AlpsStyleSheets.Load(AlpsStyleSheets.Inspector);
             if (styleSheet != null)
             {
                 view.styleSheets.Add(styleSheet);

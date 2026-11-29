@@ -13,7 +13,9 @@ namespace AdzukiSoft.ALPS
     /// Plays a compiled show in VRChat. It follows <see cref="PlayableDirector.time"/> and
     /// has the GPU evaluate the show (<c>Runtime/Gpu</c>) into the DMX grid VRSL's shaders read,
     /// so Udon only sets the time and blits three times a frame. The arrays are filled at
-    /// build time by the scene processor.
+    /// build time by the scene processor. The shader takes the time in sequence seconds, the
+    /// director's time minus where the show clip starts (<see cref="sequenceStart"/>), and turns
+    /// it into a beat itself.
     ///
     /// Every show of a scene shares the grid, one DMX row per fixture across all of them.
     /// A player draws only when its time moves, or every frame while the show tracks a user,
@@ -239,16 +241,20 @@ namespace AdzukiSoft.ALPS
 
         public PlayableDirector director;
 
-        public float[] clips = new float[0];
+        /// <summary>Where the show clip starts on the director's Timeline, which is sequence time 0.</summary>
+        public float sequenceStart;
+
+        public float[] notes = new float[0];
         public float[] effects = new float[0];
-        public float[] parameters = new float[0];
+        public float[] tempo = new float[0];
         public float[] colors = new float[0];
         public float[] gobos = new float[0];
         public string[] userNames = new string[0];
         public int[] positions = new int[0];
         public int[] bucketStart = new int[0];
-        public int[] bucketClips = new int[0];
-        public float bucketSeconds = 1f;
+        public int[] bucketNotes = new int[0];
+        public float bucketBeats = 1f;
+        public float bucketOrigin;
 
         public int[] groupCount = new int[0];
         public int[] groupIndex = new int[0];
@@ -273,6 +279,20 @@ namespace AdzukiSoft.ALPS
         /// </summary>
         public float[] penlight = new float[0];
         public Transform[] penlightTransforms = new Transform[0];
+
+        /// <summary>
+        /// The show data texture as a build lays it out, the note, effect, tempo, colour, gobo,
+        /// position, bucket and target sections in place, so the player does not lay out a float
+        /// at a time in Udon what never changes while the world runs: that took seconds for a
+        /// large show. What the player takes from the scene when it starts (the fixture defaults
+        /// and DMX info, which fixture reads each channel, the aim spaces and the penlight areas)
+        /// it writes into the rows from <see cref="showDataTail"/> on. Null outside a build: the
+        /// player then lays the whole show out from the arrays above.
+        /// </summary>
+        public Texture2D showData;
+
+        /// <summary>Where the part of <see cref="showData"/> the player writes when it starts begins, at the start of a row.</summary>
+        public int showDataTail;
 
         /// <summary>
         /// Tells this show's frames from the other shows' in the shared frames targets, so pan
@@ -326,7 +346,7 @@ namespace AdzukiSoft.ALPS
         {
             if (director != null)
             {
-                EvaluateAt((float)director.time);
+                EvaluateAt((float)director.time - sequenceStart);
             }
         }
 
@@ -383,11 +403,19 @@ namespace AdzukiSoft.ALPS
                 }
             }
 
-            var data = PackShowData(
-                clips, effects, parameters, colors, gobos, positions,
-                bucketStart, bucketClips, bucketSeconds, groupCount, groupIndex,
-                count, defaults, info, dmxRows, aim, penlight);
-            _data = CreateShowTexture(data);
+            if (showData != null && showData.width == GpuDataWidth && showDataTail % GpuDataWidth == 0)
+            {
+                _data = showData;
+                WriteShowTail(_data, showDataTail, count, defaults, info, dmxRows, aim, penlight);
+            }
+            else
+            {
+                var data = PackShowData(
+                    notes, effects, tempo, colors, gobos, positions,
+                    bucketStart, bucketNotes, bucketBeats, bucketOrigin, groupCount, groupIndex,
+                    count, defaults, info, dmxRows, aim, penlight);
+                _data = CreateShowTexture(data);
+            }
 
             _idData = VRCShader.PropertyToID("_AlpsData");
             _idPrevFrames = VRCShader.PropertyToID("_AlpsPrevFrames");
@@ -413,6 +441,7 @@ namespace AdzukiSoft.ALPS
             _initialized = true;
         }
 
+        /// <summary>Draws the show at <paramref name="time"/>, in sequence seconds.</summary>
         public void EvaluateAt(float time)
         {
             if (!_initialized)
@@ -638,20 +667,25 @@ namespace AdzukiSoft.ALPS
 
         /// <summary>
         /// Lays the compiled show out as the floats of the GPU evaluator's data texture: a
-        /// header of section offsets, then every array in turn, then the fixture defaults,
-        /// the per fixture DMX info, which fixture reads each channel of the DMX grid, the aim
-        /// spaces and the penlight areas. The length is a whole number of texture rows.
+        /// header of section offsets (the Header slots of <see cref="AlpsShowLayout"/>), then the
+        /// note rows, the effect rows, the tempo rows, the colours, the gobos, the positions, the
+        /// bucket ranges and notes, the target sizes and index, and from the start of the next
+        /// row the part a player takes from the scene when it starts (<see cref="ShowTailOf"/>,
+        /// <see cref="PackShowTail"/>): the fixture defaults, the per fixture DMX info, which
+        /// fixture reads each channel of the DMX grid, the aim spaces and the penlight areas. The
+        /// length is a whole number of texture rows.
         /// </summary>
         public static float[] PackShowData(
-            float[] clips,
+            float[] notes,
             float[] effects,
-            float[] parameters,
+            float[] tempo,
             float[] colors,
             float[] gobos,
             int[] positions,
             int[] bucketStart,
-            int[] bucketClips,
-            float bucketSeconds,
+            int[] bucketNotes,
+            float bucketBeats,
+            float bucketOrigin,
             int[] groupCount,
             int[] groupIndex,
             int fixtureCount,
@@ -661,17 +695,17 @@ namespace AdzukiSoft.ALPS
             float[] aim,
             float[] penlight)
         {
-            var clipsAt = GpuHeaderSize;
-            var effectsAt = clipsAt + clips.Length;
-            var parametersAt = effectsAt + effects.Length;
-            var colorsAt = parametersAt + parameters.Length;
+            var notesAt = GpuHeaderSize;
+            var effectsAt = notesAt + notes.Length;
+            var tempoAt = effectsAt + effects.Length;
+            var colorsAt = tempoAt + tempo.Length;
             var gobosAt = colorsAt + colors.Length;
             var positionsAt = gobosAt + gobos.Length;
             var bucketStartAt = positionsAt + positions.Length;
-            var bucketClipsAt = bucketStartAt + bucketStart.Length;
-            var groupCountAt = bucketClipsAt + bucketClips.Length;
+            var bucketNotesAt = bucketStartAt + bucketStart.Length;
+            var groupCountAt = bucketNotesAt + bucketNotes.Length;
             var groupIndexAt = groupCountAt + groupCount.Length;
-            var defaultsAt = groupIndexAt + groupIndex.Length;
+            var defaultsAt = (groupIndexAt + groupIndex.Length + GpuDataWidth - 1) / GpuDataWidth * GpuDataWidth;
             var fixtureInfoAt = defaultsAt + defaults.Length;
             var channelFixturesAt = fixtureInfoAt + fixtureInfo.Length;
             var channels = GpuDmxRowSpan * GpuRowChannels;
@@ -681,40 +715,97 @@ namespace AdzukiSoft.ALPS
             var rows = (size + GpuDataWidth - 1) / GpuDataWidth;
             var data = new float[rows * GpuDataWidth];
 
-            data[0] = 1f;
-            data[1] = clipsAt;
-            data[2] = clips.Length / AlpsShowLayout.ClipStride;
-            data[3] = effectsAt;
-            data[4] = parametersAt;
-            data[5] = colorsAt;
-            data[6] = gobosAt;
-            data[7] = positionsAt;
-            data[8] = bucketStartAt;
-            data[9] = Mathf.Max(0, bucketStart.Length - 1);
-            data[10] = bucketClipsAt;
-            data[11] = bucketSeconds;
-            data[12] = groupCountAt;
-            data[13] = groupCount.Length;
-            data[14] = groupIndexAt;
-            data[15] = fixtureCount;
-            data[16] = defaultsAt;
-            data[17] = fixtureInfoAt;
-            data[18] = groupCount.Length > 0 ? groupIndex.Length / groupCount.Length : 0;
-            data[19] = channelFixturesAt;
-            data[20] = aimAt;
-            data[21] = penlightAt;
-            data[22] = penlight.Length / GpuPenlightAreaStride;
+            data[AlpsShowLayout.HeaderVersion] = AlpsShowLayout.Version;
+            data[AlpsShowLayout.HeaderNotes] = notesAt;
+            data[AlpsShowLayout.HeaderNoteCount] = notes.Length / AlpsShowLayout.NoteStride;
+            data[AlpsShowLayout.HeaderEffects] = effectsAt;
+            data[AlpsShowLayout.HeaderTempo] = tempoAt;
+            data[AlpsShowLayout.HeaderColors] = colorsAt;
+            data[AlpsShowLayout.HeaderGobos] = gobosAt;
+            data[AlpsShowLayout.HeaderPositions] = positionsAt;
+            data[AlpsShowLayout.HeaderBucketStart] = bucketStartAt;
+            data[AlpsShowLayout.HeaderBucketCount] = bucketStart.Length > 0 ? (bucketStart.Length - 1) / AlpsShowLayout.KindCount : 0;
+            data[AlpsShowLayout.HeaderBucketNotes] = bucketNotesAt;
+            data[AlpsShowLayout.HeaderBucketBeats] = bucketBeats;
+            data[AlpsShowLayout.HeaderGroupCount] = groupCountAt;
+            data[AlpsShowLayout.HeaderGroups] = groupCount.Length;
+            data[AlpsShowLayout.HeaderGroupIndex] = groupIndexAt;
+            data[AlpsShowLayout.HeaderFixtureCount] = fixtureCount;
+            data[AlpsShowLayout.HeaderDefaults] = defaultsAt;
+            data[AlpsShowLayout.HeaderFixtureInfo] = fixtureInfoAt;
+            data[AlpsShowLayout.HeaderGroupColumns] = groupCount.Length > 0 ? groupIndex.Length / groupCount.Length : 0;
+            data[AlpsShowLayout.HeaderChannelFixtures] = channelFixturesAt;
+            data[AlpsShowLayout.HeaderAim] = aimAt;
+            data[AlpsShowLayout.HeaderPenlight] = penlightAt;
+            data[AlpsShowLayout.HeaderPenlightAreas] = penlight.Length / GpuPenlightAreaStride;
+            data[AlpsShowLayout.HeaderTempoCount] = tempo.Length / AlpsShowLayout.TempoStride;
+            data[AlpsShowLayout.HeaderBucketOrigin] = bucketOrigin;
+            data[AlpsShowLayout.HeaderEffectCount] = effects.Length / AlpsShowLayout.EffectStride;
 
-            CopyFloats(clips, data, clipsAt);
+            CopyFloats(notes, data, notesAt);
             CopyFloats(effects, data, effectsAt);
-            CopyFloats(parameters, data, parametersAt);
+            CopyFloats(tempo, data, tempoAt);
             CopyFloats(colors, data, colorsAt);
             CopyFloats(gobos, data, gobosAt);
             CopyInts(positions, data, positionsAt);
             CopyInts(bucketStart, data, bucketStartAt);
-            CopyInts(bucketClips, data, bucketClipsAt);
+            CopyInts(bucketNotes, data, bucketNotesAt);
             CopyInts(groupCount, data, groupCountAt);
             CopyInts(groupIndex, data, groupIndexAt);
+            WriteTail(data, defaultsAt, fixtureCount, defaults, fixtureInfo, dmxRows, aim, penlight);
+            return data;
+        }
+
+        /// <summary>Where the part of the show data a player takes from the scene starts, in <paramref name="data"/> as <see cref="PackShowData"/> laid it out.</summary>
+        public static int ShowTailOf(float[] data)
+        {
+            return Mathf.RoundToInt(data[AlpsShowLayout.HeaderDefaults]);
+        }
+
+        /// <summary>
+        /// The part of the show data from <see cref="ShowTailOf"/> on, as <see cref="PackShowData"/>
+        /// lays it out for the same fixtures and penlight areas, a whole number of rows.
+        /// </summary>
+        public static float[] PackShowTail(int fixtureCount, float[] defaults, float[] fixtureInfo, int[] dmxRows, float[] aim, float[] penlight)
+        {
+            var size = defaults.Length + fixtureInfo.Length + GpuDmxRowSpan * GpuRowChannels + aim.Length + penlight.Length;
+            var tail = new float[(size + GpuDataWidth - 1) / GpuDataWidth * GpuDataWidth];
+            WriteTail(tail, 0, fixtureCount, defaults, fixtureInfo, dmxRows, aim, penlight);
+            return tail;
+        }
+
+        /// <summary>Writes the part of the show data a player takes from the scene into the rows of <paramref name="texture"/> from <paramref name="tailAt"/> on.</summary>
+        public static void WriteShowTail(Texture2D texture, int tailAt, int fixtureCount, float[] defaults, float[] fixtureInfo, int[] dmxRows, float[] aim, float[] penlight)
+        {
+            var tail = PackShowTail(fixtureCount, defaults, fixtureInfo, dmxRows, aim, penlight);
+            var firstRow = tailAt / GpuDataWidth;
+            var rows = Mathf.Min(tail.Length / GpuDataWidth, texture.height - firstRow);
+            if (rows <= 0)
+            {
+                return;
+            }
+
+            var pixels = new Color[rows * GpuDataWidth];
+            for (var i = 0; i < pixels.Length; i++)
+            {
+                pixels[i] = new Color(tail[i], 0f, 0f, 0f);
+            }
+
+            texture.SetPixels(0, firstRow, GpuDataWidth, rows, pixels);
+            texture.Apply(false);
+        }
+
+        /// <summary>
+        /// The fixture defaults, the DMX info, the channel map, the aim spaces and the penlight
+        /// areas, from <paramref name="defaultsAt"/> on in <paramref name="data"/>.
+        /// </summary>
+        private static void WriteTail(float[] data, int defaultsAt, int fixtureCount, float[] defaults, float[] fixtureInfo, int[] dmxRows, float[] aim, float[] penlight)
+        {
+            var fixtureInfoAt = defaultsAt + defaults.Length;
+            var channelFixturesAt = fixtureInfoAt + fixtureInfo.Length;
+            var channels = GpuDmxRowSpan * GpuRowChannels;
+            var aimAt = channelFixturesAt + channels;
+            var penlightAt = aimAt + aim.Length;
             CopyFloats(defaults, data, defaultsAt);
             CopyFloats(fixtureInfo, data, fixtureInfoAt);
             CopyFloats(aim, data, aimAt);
@@ -749,8 +840,6 @@ namespace AdzukiSoft.ALPS
                     }
                 }
             }
-
-            return data;
         }
 
         private static void CopyFloats(float[] source, float[] target, int at)

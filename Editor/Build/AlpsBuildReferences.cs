@@ -15,14 +15,28 @@ namespace AdzukiSoft.ALPS.Editor
     /// </summary>
     public static class AlpsBuildReferences
     {
-        /// <summary>Returns how many references were switched to a build timeline.</summary>
+        /// <summary>
+        /// Returns how many references were switched to a build timeline. Every director of the
+        /// scene then forgets its bindings for the authoring timelines
+        /// (<see cref="AlpsBuildTimeline.ForgetAuthoringBindings"/>), with a show in the scene or
+        /// without one, so none of them reaches the world.
+        /// </summary>
         public static int Retarget(UnityEngine.SceneManagement.Scene scene, Dictionary<TimelineAsset, TimelineAsset> builds)
         {
-            if (builds.Count == 0)
+            var count = builds.Count > 0 ? RetargetComponents(scene, builds) : 0;
+            foreach (var root in scene.GetRootGameObjects())
             {
-                return 0;
+                foreach (var director in root.GetComponentsInChildren<PlayableDirector>(true))
+                {
+                    AlpsBuildTimeline.ForgetAuthoringBindings(director);
+                }
             }
 
+            return count;
+        }
+
+        private static int RetargetComponents(UnityEngine.SceneManagement.Scene scene, Dictionary<TimelineAsset, TimelineAsset> builds)
+        {
             var count = 0;
             foreach (var root in scene.GetRootGameObjects())
             {

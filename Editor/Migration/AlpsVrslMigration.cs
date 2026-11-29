@@ -801,6 +801,23 @@ namespace AdzukiSoft.ALPS.Editor
                         EditorUtility.SetDirty(director);
                     }
                 }
+
+                // A show's tracks name their targets through the director's exposed references.
+                var sequence = AlpsShowTrack.FindSequence(director);
+                if (sequence == null || sequence.tracks == null)
+                {
+                    continue;
+                }
+
+                foreach (var track in sequence.tracks)
+                {
+                    if (track != null && AlpsShowTrack.ResolveTarget(director, track) == from)
+                    {
+                        Undo.RecordObject(director, "Migrate VRSL Fixtures");
+                        director.SetReferenceValue(track.target.exposedName, to);
+                        EditorUtility.SetDirty(director);
+                    }
+                }
             }
         }
 

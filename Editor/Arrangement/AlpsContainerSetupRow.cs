@@ -4,9 +4,10 @@ namespace AdzukiSoft.ALPS.Editor
 {
     /// <summary>
     /// The step after adding fixtures, at the foot of the container inspector. A top
-    /// container holding fixtures that nothing plays yet offers to set up a Timeline around it
-    /// (<see cref="AlpsTimelineSetup"/>), one a director already plays offers to open that
-    /// Timeline, and any other container shows nothing here.
+    /// container holding fixtures that nothing plays yet offers to set up a show around it
+    /// (<see cref="AlpsTimelineSetup"/>), one a show already drives offers to open it in the
+    /// ALPS Timeline, one only old lighting tracks drive offers to convert them, and any
+    /// other container shows nothing here.
     /// </summary>
     public class AlpsContainerSetupRow : VisualElement
     {
@@ -46,14 +47,21 @@ namespace AdzukiSoft.ALPS.Editor
             {
                 Step = AlpsContainerSetupStep.Open;
             }
+            else if (AlpsTimelineSetup.FindOldDirector(_container) != null)
+            {
+                Step = AlpsContainerSetupStep.Convert;
+            }
             else
             {
                 Step = AlpsTimelineSetup.CanSetUp(_container) ? AlpsContainerSetupStep.SetUp : AlpsContainerSetupStep.None;
             }
 
             style.display = Step == AlpsContainerSetupStep.None ? DisplayStyle.None : DisplayStyle.Flex;
-            _title.text = Step == AlpsContainerSetupStep.Open ? AlpsStrings.Tr("setup.openTimeline") : AlpsStrings.Tr("setup.timeline");
-            _button.tooltip = Step == AlpsContainerSetupStep.Open ? AlpsStrings.Tr("setup.openTimeline.tip") : AlpsStrings.Tr("setup.timeline.tip");
+            var key = Step == AlpsContainerSetupStep.Open ? "setup.openTimeline"
+                : Step == AlpsContainerSetupStep.Convert ? "setup.convert"
+                : "setup.timeline";
+            _title.text = AlpsStrings.Tr(key);
+            _button.tooltip = AlpsStrings.Tr(key + ".tip");
         }
 
         private void Run()
@@ -67,6 +75,9 @@ namespace AdzukiSoft.ALPS.Editor
                 case AlpsContainerSetupStep.Open:
                     AlpsTimelineSetup.Open(AlpsTimelineSetup.FindDirector(_container));
                     break;
+                case AlpsContainerSetupStep.Convert:
+                    AlpsShowConversionWindow.Open();
+                    break;
             }
 
             Refresh();
@@ -78,5 +89,6 @@ namespace AdzukiSoft.ALPS.Editor
         None,
         SetUp,
         Open,
+        Convert,
     }
 }

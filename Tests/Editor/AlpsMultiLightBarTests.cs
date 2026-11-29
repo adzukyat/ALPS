@@ -37,17 +37,11 @@ namespace AdzukiSoft.ALPS.Tests
             var timeline = Keep(ScriptableObject.CreateInstance<TimelineAsset>());
             _director = Keep(new GameObject("Show")).AddComponent<PlayableDirector>();
             _director.playableAsset = timeline;
-            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Rig");
-            _director.SetGenericBinding(track, _container);
-            var clip = track.CreateClip<AlpsLightingClip>();
-            clip.start = 0.0;
-            clip.duration = 10.0;
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Tint));
-            var brightness = set.Add(AlpsEffectKind.Brightness);
-            brightness.brightness.hasSpread = true;
-            brightness.brightness.spreadRange = new Vector2(20f, 150f);
-            ((AlpsLightingClip)clip.asset).data = set;
+            var sequence = AlpsTestShows.AddShow(timeline);
+            AlpsTestShows.Bind(_director, sequence, _container);
+            AlpsTestShows.Color(sequence, Tint);
+            AlpsTestShows.Brightness(sequence).effect.level = AlpsSpreadValue.Spread(20f, 150f);
+            AlpsTestShows.Fit(timeline);
         }
 
         [TearDown]

@@ -12,6 +12,9 @@ namespace AdzukiSoft.ALPS.Editor
     {
         private const string PackagePath = "Packages/me.adzuki.live-performance-system/Editor/Inspector/Resources/";
 
+        /// <summary>The stylesheet every ALPS view in UI Toolkit shares: the inspectors and the ALPS Timeline window.</summary>
+        public const string Inspector = "AlpsInspector";
+
         public static StyleSheet Load(string name)
         {
             var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(PackagePath + name + ".uss");

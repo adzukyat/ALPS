@@ -78,7 +78,16 @@ namespace AdzukiSoft.ALPS.Editor
                 }
             }
 
-            if (tracks.Count != anchors.Count)
+            // Directors sharing a timeline share its build copy, whose tracks were keyed for the
+            // first of them. Another one's show must switch the same renderers, by the same paths
+            // below its anchors, at the same times, or its projections would not follow it.
+            var same = tracks.Count == anchors.Count;
+            for (var i = 0; same && i < anchors.Count; i++)
+            {
+                same = tracks.TryGetValue(TrackName(i), out var track) && Keys(track, anchors[i], (float)build.duration);
+            }
+
+            if (!same)
             {
                 errors.Add($"The build timeline '{build.name}' switches the gobo projection of other fixtures than director '{director.name}' drives. Directors sharing a timeline have to be bound to the same fixtures.");
                 return;
@@ -96,6 +105,43 @@ namespace AdzukiSoft.ALPS.Editor
 
                 director.SetGenericBinding(tracks[TrackName(i)], animator);
             }
+        }
+
+        /// <summary>Whether <paramref name="track"/> keys what <see cref="Write"/> would key for <paramref name="anchor"/>.</summary>
+        private static bool Keys(AnimationTrack track, Anchor anchor, float duration)
+        {
+            AnimationClip clip = null;
+            foreach (var timelineClip in track.GetClips())
+            {
+                clip = timelineClip.animationClip;
+                break;
+            }
+
+            if (clip == null || AnimationUtility.GetCurveBindings(clip).Length != anchor.lanes.Count)
+            {
+                return false;
+            }
+
+            foreach (var lane in anchor.lanes)
+            {
+                var path = AnimationUtility.CalculateTransformPath(lane.renderer.transform, anchor.root);
+                var keyed = AnimationUtility.GetEditorCurve(clip, EditorCurveBinding.FloatCurve(path, lane.renderer.GetType(), "m_Enabled"));
+                var expected = Curve(lane, duration).keys;
+                if (keyed == null || keyed.length != expected.Length)
+                {
+                    return false;
+                }
+
+                for (var k = 0; k < expected.Length; k++)
+                {
+                    if (!Mathf.Approximately(keyed.keys[k].time, expected[k].time) || !Mathf.Approximately(keyed.keys[k].value, expected[k].value))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
         }
 
         /// <summary>

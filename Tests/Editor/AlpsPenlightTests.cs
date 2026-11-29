@@ -164,12 +164,10 @@ namespace AdzukiSoft.ALPS.Tests
         public void Grid_HoldsTheLightOfEachSlotsColourAtItsBrightness()
         {
             AlpsGpuShow.RequireGraphics();
-            var set = new AlpsClipEffectSet();
-            var brightness = set.Add(AlpsEffectKind.Brightness).brightness;
-            brightness.hasSpread = true;
-            brightness.spreadRange = new Vector2(20f, 100f);
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Color.red));
-            var show = AlpsShowCompiler.CompileStandalone(4, Bpm, new AlpsStandaloneClip { set = set, end = 4f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            AlpsTestShows.Brightness(sequence, 100f, 0f, 4f).effect.level = AlpsSpreadValue.Spread(20f, 100f);
+            AlpsTestShows.Color(sequence, Color.red, 0f, 4f);
+            var show = AlpsTestShows.Compile(sequence, 4);
 
             // The slots run against the fixtures, and the second row holds no area.
             var matrix = Matrix4x4.Translate(new Vector3(1f, 2f, 3f));

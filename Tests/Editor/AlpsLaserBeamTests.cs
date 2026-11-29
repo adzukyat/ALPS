@@ -158,25 +158,19 @@ namespace AdzukiSoft.ALPS.Tests
             var timeline = Keep(ScriptableObject.CreateInstance<TimelineAsset>());
             var director = Keep(new GameObject("Show")).AddComponent<PlayableDirector>();
             director.playableAsset = timeline;
-            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Lasers");
-            track.bpm = Bpm;
-            director.SetGenericBinding(track, container.GetComponent<AlpsContainer>());
-            var clip = track.CreateClip<AlpsLightingClip>();
-            clip.start = 0.0;
-            clip.duration = 10.0;
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Move);
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Color.white));
-            set.Add(AlpsEffectKind.Brightness).brightness.value = 100f;
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneWidth.value = 25f;
-            cone.coneLength.value = AlpsShowPlayer.ModelConeLengthLimit;
-            var shape = set.Add(AlpsEffectKind.Laser);
-            shape.laserFlatness.value = 0f;
-            shape.laserBeams.value = beams;
-            shape.laserThickness.value = 10f;
+            // The cone is as long as the laser's own mesh, which is what its material says.
+            var sequence = AlpsTestShows.AddShow(timeline, Bpm);
+            AlpsTestShows.Bind(director, sequence, container.GetComponent<AlpsContainer>());
+            AlpsTestShows.Move(sequence, 0f, 0f);
+            AlpsTestShows.Color(sequence, Color.white);
+            AlpsTestShows.Brightness(sequence, 100f);
+            AlpsTestShows.Note(sequence, AlpsEffectKind.Cone).effect.width = new AlpsSpreadValue(25f);
+            var shape = AlpsTestShows.Note(sequence, AlpsEffectKind.Laser).effect;
+            shape.laserFlatness = new AlpsSpreadValue(0f);
+            shape.laserBeams = new AlpsSpreadValue(beams);
+            shape.laserThickness = new AlpsSpreadValue(10f);
             shape.laserSpinBeats = BeatsPerTurn;
-            ((AlpsLightingClip)clip.asset).data = set;
+            AlpsTestShows.Fit(timeline);
 
             director.timeUpdateMode = DirectorUpdateMode.Manual;
             director.RebuildGraph();

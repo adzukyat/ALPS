@@ -11,8 +11,9 @@ namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
     /// The gobo's projection switch, which VRSL cannot take from DMX: how it composes on the
-    /// CPU (<see cref="AlpsProjection"/>) the way the evaluator composes the gobo, and the
-    /// Animation Tracks a build keys it into (<see cref="AlpsProjectionTracks"/>).
+    /// CPU (<see cref="AlpsProjection"/>) the way the evaluator composes the gobo, lanes in
+    /// track order and lag holding a fixture on what was before, and the Animation Tracks a
+    /// build keys it into (<see cref="AlpsProjectionTracks"/>). At 60 bpm a beat is a second.
     /// </summary>
     public class AlpsProjectionTests
     {
@@ -39,9 +40,11 @@ namespace AdzukiSoft.ALPS.Tests
         }
 
         [Test]
-        public void OffClip_HidesOnlyWhileItPlays()
+        public void OffNote_HidesOnlyWhileItPlays()
         {
-            var show = AlpsShowCompiler.CompileStandalone(1, Bpm, new AlpsStandaloneClip { set = Gobo(false), start = 1f, end = 3f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 1f, 2f);
+            var show = AlpsTestShows.Compile(sequence, 1);
 
             Assert.IsTrue(AlpsProjection.IsLit(show, 0, 0.5f));
             Assert.IsFalse(AlpsProjection.IsLit(show, 0, 2f));
@@ -50,16 +53,31 @@ namespace AdzukiSoft.ALPS.Tests
             var switches = AlpsProjection.Switches(show, 0, out var litAtStart);
             Assert.IsTrue(litAtStart);
             CollectionAssert.AreEqual(new[] { 1f, 3f }, switches);
+
+            // The switches are on the director's Timeline, where the show clip starts.
+            show.sequenceStart = 2.0;
+            CollectionAssert.AreEqual(new[] { 3f, 5f }, AlpsProjection.Switches(show, 0, out _));
         }
 
         [Test]
-        public void UpperLayerGobo_ShowsItAgain()
+        public void SwitchesFollowTheTempo()
         {
-            var show = AlpsShowCompiler.CompileStandalone(
-                1,
-                Bpm,
-                new AlpsStandaloneClip { set = Gobo(false), start = 0f, end = 4f, layer = 0 },
-                new AlpsStandaloneClip { set = Gobo(true), start = 1f, end = 2f, layer = 1 });
+            var sequence = AlpsTestShows.Sequence(120f);
+            sequence.firstBeatSeconds = 0.5f;
+            Gobo(sequence, false, 2f, 2f);
+            var show = AlpsTestShows.Compile(sequence, 1);
+
+            CollectionAssert.AreEqual(new[] { 1.5f, 2.5f }, AlpsProjection.Switches(show, 0, out var litAtStart), "Beats 2 and 4 at 120 bpm from half a second on.");
+            Assert.IsTrue(litAtStart);
+        }
+
+        [Test]
+        public void LaterTrackGobo_ShowsItAgain()
+        {
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 0f, 4f, sequence.AddTrack());
+            Gobo(sequence, true, 1f, 1f, sequence.AddTrack());
+            var show = AlpsTestShows.Compile(sequence, 1);
 
             var switches = AlpsProjection.Switches(show, 0, out var litAtStart);
             Assert.IsFalse(litAtStart);
@@ -67,53 +85,57 @@ namespace AdzukiSoft.ALPS.Tests
         }
 
         [Test]
-        public void UpperLayerWithoutGobo_LeavesItOff()
+        public void LaterTrackWithoutGobo_LeavesItOff()
         {
-            var brightness = new AlpsClipEffectSet();
-            brightness.Add(AlpsEffectKind.Brightness);
-            var show = AlpsShowCompiler.CompileStandalone(
-                1,
-                Bpm,
-                new AlpsStandaloneClip { set = Gobo(false), start = 0f, end = 4f, layer = 0 },
-                new AlpsStandaloneClip { set = brightness, start = 1f, end = 2f, layer = 1 });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 0f, 4f, sequence.AddTrack());
+            AlpsTestShows.Brightness(sequence, 100f, 1f, 1f, sequence.AddTrack());
+            var show = AlpsTestShows.Compile(sequence, 1);
 
             Assert.IsFalse(AlpsProjection.IsLit(show, 0, 1.5f));
         }
 
         [Test]
-        public void OddEffect_HidesOnlyOddFixtures()
+        public void Lag_SwitchesEachFixtureWhenItReachesTheNote()
         {
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Gobo);
-            set.Add(AlpsEffectKind.Gobo).goboProjectionOff = true;
-            var show = AlpsShowCompiler.CompileStandalone(4, Bpm, new AlpsStandaloneClip { set = set, end = 4f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 1f, 3f).lag = 1f;
+            var show = AlpsTestShows.Compile(sequence, 2);
 
-            // Odd and even count from 1, so the first fixture is odd.
-            Assert.IsFalse(AlpsProjection.IsLit(show, 0, 1f));
-            Assert.IsTrue(AlpsProjection.IsLit(show, 1, 1f));
-            Assert.IsFalse(AlpsProjection.IsLit(show, 2, 1f));
-            Assert.IsTrue(AlpsProjection.IsLit(show, 3, 1f));
+            CollectionAssert.AreEqual(new[] { 1f, 4f }, AlpsProjection.Switches(show, 0, out _));
+            CollectionAssert.AreEqual(new[] { 2f, 4f }, AlpsProjection.Switches(show, 1, out _), "A beat later.");
         }
 
         [Test]
-        public void Crossfade_SwitchesWhereTheIncomingClipOutweighs()
+        public void Lag_HoldsAFixtureOnTheNoteBefore()
         {
-            var show = AlpsShowCompiler.CompileStandalone(
-                1,
-                Bpm,
-                new AlpsStandaloneClip { set = Gobo(false), start = 0f, end = 4f, mixOut = 2f },
-                new AlpsStandaloneClip { set = Gobo(true), start = 2f, end = 6f, mixIn = 2f });
+            // Right up against the note before, a fixture the lag holds back keeps it.
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 0f, 2f);
+            Gobo(sequence, true, 2f, 2f).lag = 1f;
+            var show = AlpsTestShows.Compile(sequence, 2);
 
-            var switches = AlpsProjection.Switches(show, 0, out var litAtStart);
-            Assert.IsFalse(litAtStart);
-            Assert.AreEqual(1, switches.Count, string.Join(", ", switches));
-            Assert.AreEqual(3f, switches[0], AlpsProjection.MixSampleSeconds);
+            CollectionAssert.AreEqual(new[] { 2f }, AlpsProjection.Switches(show, 0, out var first));
+            CollectionAssert.AreEqual(new[] { 3f }, AlpsProjection.Switches(show, 1, out var second));
+            Assert.IsFalse(first);
+            Assert.IsFalse(second);
+
+            // With a gap before it, it keeps the note before as it ended where nothing is above.
+            var gap = AlpsTestShows.Sequence(Bpm);
+            Gobo(gap, false, 0f, 1f);
+            Gobo(gap, true, 2f, 2f).lag = 1f;
+            show = AlpsTestShows.Compile(gap, 2);
+            Assert.IsTrue(AlpsProjection.IsLit(show, 1, 1.5f), "Between the notes nothing hides it.");
+            Assert.IsFalse(AlpsProjection.IsLit(show, 1, 2.5f), "Held back, it is the note before as it ended.");
+            Assert.IsTrue(AlpsProjection.IsLit(show, 0, 2.5f));
         }
 
         [Test]
         public void ShowWithoutOffGobo_AddsNoTracks()
         {
-            var show = AlpsShowCompiler.CompileStandalone(1, Bpm, new AlpsStandaloneClip { set = Gobo(true), end = 4f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, true, 0f, 4f);
+            var show = AlpsTestShows.Compile(sequence, 1);
             var timeline = CreateTimeline();
 
             AlpsProjectionTracks.Write(timeline, show);
@@ -144,7 +166,9 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Build_KeysTheSwitchesAndBindsAnAnimatorAboveTheFixtures()
         {
-            var show = AlpsShowCompiler.CompileStandalone(2, Bpm, new AlpsStandaloneClip { set = Gobo(false), start = 1f, end = 3f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 1f, 2f);
+            var show = AlpsTestShows.Compile(sequence, 2);
             var rig = CreateRig();
             var first = CreateFixture(rig, "Left");
             var second = CreateFixture(rig, "Right");
@@ -197,11 +221,55 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.AreSame(animator, director.GetGenericBinding(projectionTrack));
         }
 
-        private static AlpsClipEffectSet Gobo(bool projection)
+        [Test]
+        public void Build_ADirectorSharingTheTimelineOnOtherFixtures_IsAnError()
         {
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Gobo).goboProjectionOff = !projection;
-            return set;
+            // Directors sharing a timeline share its build copy, keyed for the first of them.
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            Gobo(sequence, false, 1f, 2f);
+            var timeline = CreateTimeline();
+            var keyed = AlpsTestShows.Compile(sequence, 2);
+            var rig = CreateRig();
+            keyed.fixtures.Add(CreateFixture(rig, "Left"));
+            keyed.fixtures.Add(CreateFixture(rig, "Right"));
+            AlpsProjectionTracks.Write(timeline, keyed);
+
+            AlpsCompiledShow OnRig(AlpsSequence played, string name, params string[] fixtures)
+            {
+                var show = AlpsTestShows.Compile(played, fixtures.Length);
+                var other = new GameObject(name);
+                _created.Add(other);
+                foreach (var fixture in fixtures)
+                {
+                    show.fixtures.Add(CreateFixture(other, fixture));
+                }
+
+                return show;
+            }
+
+            var director = new GameObject("Director").AddComponent<PlayableDirector>();
+            _created.Add(director.gameObject);
+            director.playableAsset = timeline;
+            var errors = new List<string>();
+            AlpsProjectionTracks.Bind(director, timeline, OnRig(sequence, "Copy", "Left", "Right"), errors);
+            Assert.IsEmpty(errors, "A rig laid out the same way follows the same tracks.");
+
+            AlpsProjectionTracks.Bind(director, timeline, OnRig(sequence, "Other", "Left", "Middle"), errors);
+            Assert.AreEqual(1, errors.Count, "One anchor each, but the tracks switch a fixture this rig does not have.");
+
+            var later = AlpsTestShows.Sequence(Bpm);
+            Gobo(later, false, 2f, 2f);
+            errors.Clear();
+            AlpsProjectionTracks.Bind(director, timeline, OnRig(later, "Third", "Left", "Right"), errors);
+            Assert.AreEqual(1, errors.Count, "Or switches them at other times.");
+        }
+
+        /// <summary>A gobo note that shows the projection or, with <paramref name="projection"/> off, hides it.</summary>
+        private static AlpsNote Gobo(AlpsSequence sequence, bool projection, float start, float length, AlpsSequenceTrack track = null)
+        {
+            var note = AlpsTestShows.Note(sequence, AlpsEffectKind.Gobo, start, length, track);
+            note.effect.goboProjectionOff = !projection;
+            return note;
         }
 
         private GameObject CreateRig()

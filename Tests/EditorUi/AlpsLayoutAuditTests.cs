@@ -27,11 +27,11 @@ namespace AdzukiSoft.ALPS.Tests
         private static readonly float[] Widths = { 476f, 720f, 1000f };
 
         /// <summary>
-        /// The inspectors measured: the full clip, a plain clip whose cards end on a parameter
-        /// row, and the container once per group of rows its shapes show. The rectangle's
-        /// rows are the grid's without the column count.
+        /// The inspectors measured: the ALPS Timeline's pane with a note of every kind selected
+        /// at their widest, with one note, and with a track, then the container once per group
+        /// of rows its shapes show. The rectangle's rows are the grid's without the column count.
         /// </summary>
-        private static readonly string[] Views = { "Clip", "PlainClip", "Line", "Circle", "Polygon", "Grid" };
+        private static readonly string[] Views = { "Notes", "Note", "Track", "Line", "Circle", "Polygon", "Grid" };
 
         private static VisualElement BuildView(string view)
         {
@@ -40,10 +40,14 @@ namespace AdzukiSoft.ALPS.Tests
                 case "Line": return new AlpsArrangementView(AlpsInspectorFixture.BuildArrangement(AlpsArrangementShape.Line));
                 case "Circle": return new AlpsArrangementView(AlpsInspectorFixture.BuildArrangement(AlpsArrangementShape.Circle));
                 case "Polygon": return new AlpsArrangementView(AlpsInspectorFixture.BuildArrangement(AlpsArrangementShape.Polygon));
-                case "Grid": return new AlpsArrangementView(AlpsInspectorFixture.BuildArrangement(AlpsArrangementShape.Grid));
-                case "PlainClip": return new AlpsClipInspectorView(AlpsInspectorFixture.BuildPlain());
-                default: return new AlpsClipInspectorView(AlpsInspectorFixture.Build());
+                default: return new AlpsArrangementView(AlpsInspectorFixture.BuildArrangement(AlpsArrangementShape.Grid));
             }
+        }
+
+        /// <summary>The views of the ALPS Timeline, whose inspector pane has a width of its own whatever the window's.</summary>
+        private static bool IsTimelinePane(string view)
+        {
+            return view == "Notes" || view == "Note" || view == "Track";
         }
 
         /// <summary>
@@ -51,13 +55,52 @@ namespace AdzukiSoft.ALPS.Tests
         /// read the one layout of a view at a width: laying it out takes sixteen frames, which
         /// for every audit again was most of the UI tests' time.
         /// </summary>
-        private static readonly Dictionary<string, (LayoutProbeWindow Window, VisualElement View)> Measured =
-            new Dictionary<string, (LayoutProbeWindow Window, VisualElement View)>();
+        private static readonly Dictionary<string, (EditorWindow Window, VisualElement View)> Measured =
+            new Dictionary<string, (EditorWindow Window, VisualElement View)>();
 
-        private static IEnumerator Measure(float width, System.Action<VisualElement> assert, string viewName = "Clip")
+        private static readonly List<AlpsSequencerSample> Samples = new List<AlpsSequencerSample>();
+
+        private static IEnumerator Measure(float width, System.Action<VisualElement> assert, string viewName = "Notes")
         {
-            var key = viewName + "@" + width.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            if (!Measured.TryGetValue(key, out var measured) || measured.Window == null)
+            var key = IsTimelinePane(viewName)
+                ? viewName
+                : viewName + "@" + width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if ((!Measured.TryGetValue(key, out var measured) || measured.Window == null) && IsTimelinePane(viewName))
+            {
+                // Another view's window takes the pane's place while this one is measured.
+                foreach (var other in Measured.Where(pair => IsTimelinePane(pair.Key)).ToList())
+                {
+                    if (other.Value.Window != null)
+                    {
+                        other.Value.Window.Close();
+                    }
+
+                    Measured.Remove(other.Key);
+                }
+
+                var sample = AlpsInspectorFixture.BuildShow(viewName);
+                Samples.Add(sample);
+                var window = AlpsSequencerWindow.Open(sample.director);
+                window.followTimeline = false;
+                window.position = new Rect(0f, 0f, 1400f, 3200f);
+                for (var i = 0; i < 6; i++)
+                {
+                    yield return null;
+                }
+
+                AlpsInspectorFixture.Select(window, viewName);
+                window.View.Refresh();
+                window.View.Inspector.Rebuild();
+                for (var i = 0; i < 16; i++)
+                {
+                    window.Repaint();
+                    yield return null;
+                }
+
+                measured = (window, window.View.Inspector.Content);
+                Measured[key] = measured;
+            }
+            else if (!Measured.TryGetValue(key, out measured) || measured.Window == null)
             {
                 var window = ScriptableObject.CreateInstance<LayoutProbeWindow>();
                 window.hideFlags = HideFlags.HideAndDontSave;
@@ -98,6 +141,12 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             Measured.Clear();
+            foreach (var sample in Samples)
+            {
+                sample.Dispose();
+            }
+
+            Samples.Clear();
         }
 
         /// <summary>Walks the tree the user can actually see.</summary>
@@ -353,87 +402,90 @@ namespace AdzukiSoft.ALPS.Tests
                 ("alps-add__thumb", -1f, 26f),
             };
 
-            yield return Measure(476f, view =>
+            // The pane with every kind selected shows the palette and the cards, the one with a
+            // single note the catalog of the kinds still to add, so each token is measured
+            // where it shows and has to show in one of them.
+            var found = new HashSet<string>();
+            foreach (var viewName in new[] { "Notes", "Note" })
+            {
+                yield return Measure(476f, view => AssertTokens(view, sizes, found), viewName);
+            }
+
+            foreach (var (className, _, _) in sizes)
+            {
+                Assert.Contains(className, found.ToList(), $"No visible .{className} to measure.");
+            }
+        }
+
+        private static void AssertTokens(VisualElement view, (string ClassName, float Width, float Height)[] sizes, HashSet<string> found)
+        {
+            Assert.AreEqual(
+                0,
+                ((Color32)view.resolvedStyle.backgroundColor).a,
+                "The root must stay transparent so the native inspector background shows through.");
+
+            Assert.AreEqual(12f, view.resolvedStyle.fontSize, 0.01f);
+
+            // Layout snaps edges to device pixels, so a fractional token such as the
+            // add item's 137.33px may move by a whole point on a 1x display.
+            var tolerance = Mathf.Max(0.6f, 1f / EditorGUIUtility.pixelsPerPoint);
+
+            foreach (var (className, width, height) in sizes)
+            {
+                var matches = Visible(view)
+                    .Where(e => e.ClassListContains(className))
+                    .Where(e => e.layout.width > 0f && e.layout.height > 0f)
+                    .ToList();
+
+                if (matches.Count > 0)
+                {
+                    found.Add(className);
+                }
+
+                foreach (var element in matches)
+                {
+                    // The ALPS Timeline's odd / even flag holds two letters, so it is at least
+                    // as wide as the others and grows to fit them.
+                    if (className == "alps-rangeflag__box" && element.GetFirstAncestorOfType<AlpsRangeFlag>()?.name == "alps-seq-insp-flag-oddeven")
+                    {
+                        Assert.GreaterOrEqual(element.layout.width, width - tolerance, $".{className} is narrower than its minimum: {Describe(element)}");
+                        Assert.AreEqual(height, element.layout.height, tolerance, $".{className} height drifted: {Describe(element)}");
+                        continue;
+                    }
+
+                    if (width > 0f)
+                    {
+                        Assert.AreEqual(
+                            width, element.layout.width, tolerance,
+                            $".{className} width drifted: {Describe(element)}");
+                    }
+
+                    if (height > 0f)
+                    {
+                        Assert.AreEqual(
+                            height, element.layout.height, tolerance,
+                            $".{className} height drifted: {Describe(element)}");
+                    }
+                }
+            }
+
+            // The card body is a 452px panel, indented 12px inside the root.
+            foreach (var body in Visible(view).Where(e => e.ClassListContains("alps-card__body")))
+            {
+                Assert.AreEqual(452f, body.layout.width, 0.6f, "Card body width drifted.");
+                Assert.AreEqual(
+                    new Color32(0x40, 0x40, 0x40, 0xFF),
+                    (Color32)body.resolvedStyle.backgroundColor,
+                    "Card body background token drifted.");
+            }
+
+            foreach (var header in Visible(view).Where(e => e.ClassListContains("alps-card__header")))
             {
                 Assert.AreEqual(
-                    0,
-                    ((Color32)view.resolvedStyle.backgroundColor).a,
-                    "The root must stay transparent so the native inspector background shows through.");
-
-                Assert.AreEqual(12f, view.resolvedStyle.fontSize, 0.01f);
-
-                // Layout snaps edges to device pixels, so a fractional token such as the
-                // add item's 137.33px may move by a whole point on a 1x display.
-                var tolerance = Mathf.Max(0.6f, 1f / EditorGUIUtility.pixelsPerPoint);
-
-                foreach (var (className, width, height) in sizes)
-                {
-                    var matches = Visible(view)
-                        .Where(e => e.ClassListContains(className))
-                        .Where(e => e.layout.width > 0f && e.layout.height > 0f)
-                        .ToList();
-
-                    Assert.IsNotEmpty(matches, $"No visible .{className} to measure.");
-
-                    foreach (var element in matches)
-                    {
-                        if (width > 0f)
-                        {
-                            Assert.AreEqual(
-                                width, element.layout.width, tolerance,
-                                $".{className} width drifted: {Describe(element)}");
-                        }
-
-                        if (height > 0f)
-                        {
-                            Assert.AreEqual(
-                                height, element.layout.height, tolerance,
-                                $".{className} height drifted: {Describe(element)}");
-                        }
-                    }
-                }
-
-                // An own phase lays out like the shared one, so every tile and graph is one size.
-                // A folded row keeps to one line, so a fifth tile, the picked curve past the
-                // featured four, shrinks them all rather than wrapping.
-                foreach (var tile in Visible(view).Where(e => e.ClassListContains("alps-easegrid__tile")))
-                {
-                    var shown = tile.parent.Children().Count(t => t.resolvedStyle.display != DisplayStyle.None);
-                    if (shown <= AlpsEasingGrid.Featured.Length)
-                    {
-                        Assert.AreEqual(36f, tile.layout.width, 0.6f, "Easing tile width drifted.");
-                    }
-                    else
-                    {
-                        Assert.That(tile.layout.width, Is.InRange(25.4f, 36.6f), "A folded easing tile shrank past its floor.");
-                    }
-
-                    Assert.AreEqual(30f, tile.layout.height, 0.6f, "Easing tile height drifted.");
-                }
-
-                foreach (var graph in Visible(view).Where(e => e.ClassListContains("alps-graph")))
-                {
-                    Assert.AreEqual(46f, graph.layout.height, 0.6f, "Graph height drifted.");
-                }
-
-                // The card body is a 452px panel, indented 12px inside the root.
-                foreach (var body in Visible(view).Where(e => e.ClassListContains("alps-card__body")))
-                {
-                    Assert.AreEqual(452f, body.layout.width, 0.6f, "Card body width drifted.");
-                    Assert.AreEqual(
-                        new Color32(0x40, 0x40, 0x40, 0xFF),
-                        (Color32)body.resolvedStyle.backgroundColor,
-                        "Card body background token drifted.");
-                }
-
-                foreach (var header in Visible(view).Where(e => e.ClassListContains("alps-card__header")))
-                {
-                    Assert.AreEqual(
-                        new Color32(0x4A, 0x4A, 0x4A, 0xFF),
-                        (Color32)header.resolvedStyle.backgroundColor,
-                        "Card header background token drifted.");
-                }
-            });
+                    new Color32(0x4A, 0x4A, 0x4A, 0xFF),
+                    (Color32)header.resolvedStyle.backgroundColor,
+                    "Card header background token drifted.");
+            }
         }
 
         [Test]

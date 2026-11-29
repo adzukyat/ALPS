@@ -8,24 +8,23 @@ namespace AdzukiSoft.ALPS
     ///
     /// VRSL reads nothing from DMX that hides the projection alone, so the GPU never sees this
     /// switch. The preview sets the projection renderers from <see cref="IsLit"/>, and a build
-    /// keys the same switches into Animation Tracks (<see cref="Switches"/>). Composition
-    /// mirrors the gobo channel of the evaluator: a gobo effect writes the switch, the
-    /// heaviest clip of a layer wins by its Timeline weight, a layer covers the ones below it from a weight of 0.5, and nothing covering it leaves
-    /// the projection showing.
+    /// keys the same switches into Animation Tracks (<see cref="Switches"/>). It composes the
+    /// switch the way the evaluator composes the gobo entry: the lanes in track order, each the
+    /// fixture belongs to giving its active note's switch, a later track covering an earlier
+    /// one. A note its lag has not reached yet shows what the lane had before it (the note
+    /// before when it runs right up to it, or the tracks above, or with nothing there the note
+    /// before as it ended), and with nothing covering it the projection shows.
     /// </summary>
     public static class AlpsProjection
     {
-        /// <summary>Step the switch is sampled at while clips mix, where the heaviest clip can change.</summary>
-        public const float MixSampleSeconds = 1f / 60f;
-
-        /// <summary>True when some gobo effect of the show hides the projection.</summary>
+        /// <summary>True when some gobo note of the show hides the projection.</summary>
         public static bool AnyOff(AlpsCompiledShow show)
         {
             var stride = AlpsShowLayout.EffectStride;
             for (var row = 0; row + stride <= show.effects.Length; row += stride)
             {
-                if ((int)show.effects[row + AlpsShowLayout.EffectKind] == (int)AlpsEffectKind.Gobo
-                    && show.effects[row + AlpsShowLayout.EffectScalarC] > 0.5f)
+                if ((int)show.effects[row + AlpsShowLayout.EffectKind] == AlpsShowLayout.KindGobo
+                    && show.effects[row + AlpsShowLayout.GoboProjectionOff] > 0.5f)
                 {
                     return true;
                 }
@@ -34,208 +33,227 @@ namespace AdzukiSoft.ALPS
             return false;
         }
 
-        /// <summary>Whether fixture <paramref name="fixture"/> shows its projection at <paramref name="time"/>.</summary>
-        public static bool IsLit(AlpsCompiledShow show, int fixture, float time)
+        /// <summary>Whether fixture <paramref name="fixture"/> shows its projection at <paramref name="seconds"/> of sequence time.</summary>
+        public static bool IsLit(AlpsCompiledShow show, int fixture, float seconds)
         {
-            var lit = true;
-            var layer = float.NaN;
-            var best = 0f;
-            var bestLit = true;
-            var stride = AlpsShowLayout.ClipStride;
-            for (var clip = 0; clip < show.ClipCount; clip++)
+            return IsLitAtBeat(show, fixture, show.BeatAt(seconds));
+        }
+
+        /// <summary>Whether fixture <paramref name="fixture"/> shows its projection at beat <paramref name="beat"/>.</summary>
+        public static bool IsLitAtBeat(AlpsCompiledShow show, int fixture, double beat)
+        {
+            var stride = AlpsShowLayout.NoteStride;
+            var notes = show.notes;
+            var count = show.NoteCount;
+            double eps = AlpsShowLayout.Eps;
+            var off = 0;
+            var lane = -1;
+            var active = -1;
+            var activeMember = -1;
+            for (var i = 0; i <= count; i++)
             {
-                var row = clip * stride;
-                var clipLayer = show.clips[row + AlpsShowLayout.ClipLayer];
-                if (clipLayer != layer)
+                var note = -1;
+                var member = -1;
+                var noteLane = -1;
+                if (i < count)
                 {
-                    if (best >= 0.5f)
+                    var row = i * stride;
+                    if ((int)notes[row + AlpsShowLayout.NoteKind] != AlpsShowLayout.KindGobo)
                     {
-                        lit = bestLit;
+                        continue;
                     }
 
-                    best = 0f;
-                    layer = clipLayer;
+                    member = MemberOf(show, (int)notes[row + AlpsShowLayout.NoteTarget], fixture);
+                    if (member < 0)
+                    {
+                        continue;
+                    }
+
+                    note = i;
+                    noteLane = (int)notes[row + AlpsShowLayout.NoteTrack];
                 }
 
-                var weight = ClipWeight(show.clips, row, time);
-                if (weight <= best)
+                if (noteLane != lane)
                 {
-                    continue;
+                    if (active >= 0)
+                    {
+                        var value = LaneValue(show, active, activeMember, beat, off != 0);
+                        if (value != 0)
+                        {
+                            off = value;
+                        }
+                    }
+
+                    lane = noteLane;
+                    active = -1;
                 }
 
-                var index = IndexInGroup(show, (int)show.clips[row + AlpsShowLayout.ClipGroup], fixture);
-                if (index >= 0 && ClipWrites(show, row, index, out var clipLit))
+                if (note >= 0)
                 {
-                    best = weight;
-                    bestLit = clipLit;
+                    var row = note * stride;
+                    if (notes[row + AlpsShowLayout.NoteStart] <= beat + eps && beat < notes[row + AlpsShowLayout.NoteEnd] - eps)
+                    {
+                        active = note;
+                        activeMember = member;
+                    }
                 }
             }
 
-            return best >= 0.5f ? bestLit : lit;
+            return off != 1;
+        }
+
+        /// <summary>
+        /// What a lane whose active note is <paramref name="active"/> says: 1 hidden, -1 shown,
+        /// 0 nothing, so what is under it shows. It walks back as the evaluator's lanes do: a
+        /// gobo has no fades, so a note is all there once the fixture has reached it.
+        /// </summary>
+        private static int LaneValue(AlpsCompiledShow show, int active, int member, double beat, bool under)
+        {
+            var notes = show.notes;
+            var stride = AlpsShowLayout.NoteStride;
+            double eps = AlpsShowLayout.Eps;
+            var note = active;
+            for (var depth = 0; depth <= AlpsShowLayout.MaxDepth; depth++)
+            {
+                var row = note * stride;
+                var k = PositionK(show, note, member);
+                var lag = notes[row + AlpsShowLayout.NoteLag];
+                bool reached;
+                if (notes[row + AlpsShowLayout.NoteRepeat] > 0f)
+                {
+                    // A repeating note is reached at its first hit.
+                    reached = notes[row + AlpsShowLayout.NoteSource] < 0.5f
+                        || beat >= notes[row + AlpsShowLayout.NoteFirstHit] + lag * k - eps;
+                }
+                else
+                {
+                    reached = beat - lag * k - notes[row + AlpsShowLayout.NoteStart] >= -eps;
+                }
+
+                if (reached)
+                {
+                    return Value(show, note);
+                }
+
+                var prev = (int)notes[row + AlpsShowLayout.NotePrev];
+                if (prev < 0)
+                {
+                    return 0;
+                }
+
+                if (notes[row + AlpsShowLayout.NotePrevAbuts] < 0.5f)
+                {
+                    // The note before as it ended, only where nothing is under the lane.
+                    return under ? 0 : Value(show, prev);
+                }
+
+                if (depth == AlpsShowLayout.MaxDepth)
+                {
+                    return 0;
+                }
+
+                note = prev;
+            }
+
+            return 0;
+        }
+
+        /// <summary>1 when the note hides the projection, -1 when it shows it, 0 for an empty palette.</summary>
+        private static int Value(AlpsCompiledShow show, int note)
+        {
+            var effect = (int)show.notes[note * AlpsShowLayout.NoteStride + AlpsShowLayout.NoteEffect] * AlpsShowLayout.EffectStride;
+            if (effect + AlpsShowLayout.EffectStride > show.effects.Length || show.effects[effect + AlpsShowLayout.EffectPaletteCount] < 0.5f)
+            {
+                return 0;
+            }
+
+            return show.effects[effect + AlpsShowLayout.GoboProjectionOff] > 0.5f ? 1 : -1;
         }
 
         /// <summary>
         /// The times fixture <paramref name="fixture"/> switches its projection, each one
-        /// flipping it, starting from <paramref name="litAtStart"/> at time 0. After the last
-        /// clip nothing covers it, so it ends lit.
+        /// flipping it, in seconds of the director's Timeline, starting from
+        /// <paramref name="litAtStart"/> at time 0. After the last note nothing covers it, so it
+        /// ends lit.
         /// </summary>
         public static List<float> Switches(AlpsCompiledShow show, int fixture, out bool litAtStart)
         {
-            var stride = AlpsShowLayout.ClipStride;
-            var bounds = new List<float> { 0f };
-            var mixes = new List<Vector2>();
-            var end = 0f;
-            for (var clip = 0; clip < show.ClipCount; clip++)
+            var stride = AlpsShowLayout.NoteStride;
+            var notes = show.notes;
+            var start = show.sequenceStart;
+            var origin = show.BeatAt(-start);
+
+            // The switch only changes where a gobo note the fixture belongs to starts, ends, or
+            // is reached by an order position's lag, so one sample between two of those beats
+            // tells the whole stretch.
+            var bounds = new List<double> { origin };
+            var last = origin;
+            for (var i = 0; i < show.NoteCount; i++)
             {
-                var row = clip * stride;
-                if (IndexInGroup(show, (int)show.clips[row + AlpsShowLayout.ClipGroup], fixture) < 0)
+                var row = i * stride;
+                if ((int)notes[row + AlpsShowLayout.NoteKind] != AlpsShowLayout.KindGobo)
                 {
                     continue;
                 }
 
-                var start = show.clips[row + AlpsShowLayout.ClipStart];
-                var clipEnd = show.clips[row + AlpsShowLayout.ClipEnd];
-                var mixIn = Mathf.Max(0f, show.clips[row + AlpsShowLayout.ClipMixInDuration]);
-                var mixOut = Mathf.Max(0f, show.clips[row + AlpsShowLayout.ClipMixOutDuration]);
-                bounds.Add(start);
-                bounds.Add(clipEnd);
-                if (mixIn > 0f)
+                var member = MemberOf(show, (int)notes[row + AlpsShowLayout.NoteTarget], fixture);
+                if (member < 0)
                 {
-                    bounds.Add(start + mixIn);
-                    mixes.Add(new Vector2(start, start + mixIn));
+                    continue;
                 }
 
-                if (mixOut > 0f)
-                {
-                    bounds.Add(clipEnd - mixOut);
-                    mixes.Add(new Vector2(clipEnd - mixOut, clipEnd));
-                }
-
-                end = Mathf.Max(end, clipEnd);
+                var lag = notes[row + AlpsShowLayout.NoteLag] * PositionK(show, i, member);
+                var noteStart = notes[row + AlpsShowLayout.NoteStart];
+                var noteEnd = notes[row + AlpsShowLayout.NoteEnd];
+                bounds.Add(noteStart);
+                bounds.Add(noteEnd);
+                bounds.Add(noteStart + lag);
+                bounds.Add(notes[row + AlpsShowLayout.NoteFirstHit] + lag);
+                last = System.Math.Max(last, noteEnd);
             }
 
-            // Past the last clip the default holds, so one more stretch brings it back.
-            bounds.Add(end + 1f);
+            // Past the last note nothing covers it, so one more stretch brings it back.
+            bounds.Add(last + 1.0);
             bounds.Sort();
 
             var switches = new List<float>();
-            litAtStart = IsLit(show, fixture, 0f);
+            litAtStart = IsLitAtBeat(show, fixture, origin);
             var lit = litAtStart;
             for (var i = 0; i + 1 < bounds.Count; i++)
             {
                 var from = bounds[i];
                 var to = bounds[i + 1];
-                if (to <= from)
+                if (to <= from || to <= origin)
                 {
                     continue;
                 }
 
-                // Outside every mix no weight changes between two bounds, so one sample in the
-                // middle tells the whole stretch. Inside one the heaviest clip can change, so
-                // it is sampled in steps.
-                var steps = Mixing(mixes, from, to) ? Mathf.Max(1, Mathf.CeilToInt((to - from) / MixSampleSeconds)) : 1;
-                var step = (to - from) / steps;
-                for (var s = 0; s < steps; s++)
+                from = System.Math.Max(from, origin);
+                var sampled = IsLitAtBeat(show, fixture, (from + to) * 0.5);
+                if (sampled != lit)
                 {
-                    var sampled = IsLit(show, fixture, from + (s + 0.5f) * step);
-                    if (sampled != lit)
-                    {
-                        switches.Add(from + s * step);
-                        lit = sampled;
-                    }
+                    switches.Add((float)(show.SecondsAt(from) + start));
+                    lit = sampled;
                 }
             }
 
             return switches;
         }
 
-        private static bool Mixing(List<Vector2> mixes, float from, float to)
+        private static int PositionK(AlpsCompiledShow show, int note, int member)
         {
-            foreach (var mix in mixes)
-            {
-                if (mix.x < to && mix.y > from)
-                {
-                    return true;
-                }
-            }
-
-            return false;
+            var at = (int)show.notes[note * AlpsShowLayout.NoteStride + AlpsShowLayout.NotePositions] + member * 2;
+            return at >= 0 && at < show.positions.Length ? show.positions[at] : member;
         }
 
-        /// <summary>Whether a clip writes the switch for the member at <paramref name="index"/>, the last gobo effect winning.</summary>
-        private static bool ClipWrites(AlpsCompiledShow show, int row, int index, out bool lit)
+        private static int MemberOf(AlpsCompiledShow show, int target, int fixture)
         {
-            lit = true;
-            var written = false;
-            var positionRow = (int)show.clips[row + AlpsShowLayout.ClipPositionStart] + index * 2;
-            var k = positionRow < show.positions.Length ? show.positions[positionRow] : index;
-            // Odd and even count order positions from 1, as the evaluator does.
-            var isOdd = k % 2 == 0;
-
-            var effectStart = (int)show.clips[row + AlpsShowLayout.ClipEffectStart];
-            var effectEnd = effectStart + (int)show.clips[row + AlpsShowLayout.ClipEffectCount];
-            for (var e = effectStart; e < effectEnd; e++)
-            {
-                var effectRow = e * AlpsShowLayout.EffectStride;
-                if ((int)show.effects[effectRow + AlpsShowLayout.EffectKind] != (int)AlpsEffectKind.Gobo)
-                {
-                    continue;
-                }
-
-                var parity = (int)show.effects[effectRow + AlpsShowLayout.EffectParity];
-                if ((parity == (int)AlpsParity.Odd && !isOdd) || (parity == (int)AlpsParity.Even && isOdd))
-                {
-                    continue;
-                }
-
-                written = true;
-                lit = show.effects[effectRow + AlpsShowLayout.EffectScalarC] < 0.5f;
-            }
-
-            return written;
-        }
-
-        private static int IndexInGroup(AlpsCompiledShow show, int group, int fixture)
-        {
-            if (group < 0 || fixture < 0 || fixture >= show.fixtureCount || group * show.fixtureCount >= show.groupIndex.Length)
+            if (target < 0 || fixture < 0 || fixture >= show.fixtureCount || (target + 1) * show.fixtureCount > show.groupIndex.Length)
             {
                 return -1;
             }
 
-            return show.groupIndex[group * show.fixtureCount + fixture];
-        }
-
-        /// <summary>The evaluator's Timeline style weight from the sampled mix curves, 0 outside the clip.</summary>
-        private static float ClipWeight(float[] clips, int row, float time)
-        {
-            var start = clips[row + AlpsShowLayout.ClipStart];
-            var end = clips[row + AlpsShowLayout.ClipEnd];
-            if (time < start || time > end)
-            {
-                return 0f;
-            }
-
-            var weight = 1f;
-            var mixIn = clips[row + AlpsShowLayout.ClipMixInDuration];
-            if (mixIn > 0f && time < start + mixIn)
-            {
-                weight *= SampleCurve(clips, row + AlpsShowLayout.ClipMixInCurve, (time - start) / mixIn);
-            }
-
-            var mixOut = clips[row + AlpsShowLayout.ClipMixOutDuration];
-            if (mixOut > 0f && time > end - mixOut)
-            {
-                weight *= SampleCurve(clips, row + AlpsShowLayout.ClipMixOutCurve, (time - (end - mixOut)) / mixOut);
-            }
-
-            return Mathf.Clamp01(weight);
-        }
-
-        private static float SampleCurve(float[] clips, int offset, float t)
-        {
-            var x = Mathf.Clamp01(t) * (AlpsShowLayout.CurveSamples - 1);
-            var i = Mathf.Min(AlpsShowLayout.CurveSamples - 2, Mathf.FloorToInt(x));
-            return Mathf.Lerp(clips[offset + i], clips[offset + i + 1], x - i);
+            return show.groupIndex[target * show.fixtureCount + fixture];
         }
     }
 }

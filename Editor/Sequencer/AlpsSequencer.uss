@@ -1,0 +1,747 @@
+/*
+ * The ALPS timeline window. It carries .alps-root for the inspector's tokens and controls
+ * (AlpsInspector.uss), and undoes what .alps-root does to a whole inspector: its padding, its
+ * minimum width and the spacing it gives its children. Colours follow the editor's dark
+ * inspector.
+ */
+
+.alps-root.alps-seq {
+    padding: 0;
+    min-width: 0;
+    flex-grow: 1;
+    background-color: #282828;
+}
+
+.alps-root.alps-seq > * {
+    margin-bottom: 0;
+}
+
+/* ---------------------------------------------------------------- toolbar */
+
+.alps-seq__toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-shrink: 0;
+    min-height: 30px;
+    padding: 5px 8px 5px 8px;
+    background-color: #3c3c3c;
+    border-bottom-width: 1px;
+    border-bottom-color: #212121;
+}
+
+.alps-seq__toolbar > * {
+    margin-right: 12px;
+    flex-shrink: 0;
+}
+
+.alps-seq__title {
+    font-size: 13px;
+    -unity-font-style: bold;
+    color: var(--alps-text-strong);
+}
+
+.alps-seq__label {
+    color: var(--alps-text-label);
+    margin-right: 5px;
+}
+
+.alps-seq__group {
+    flex-direction: row;
+    align-items: center;
+}
+
+.alps-seq__spacer {
+    flex-grow: 1;
+    margin-right: 0;
+}
+
+.alps-seq__muted {
+    color: var(--alps-text-hint);
+}
+
+.alps-seq__notice {
+    color: #e8c37a;
+    font-size: 11px;
+    white-space: normal;
+    flex-shrink: 1;
+}
+
+.alps-root .alps-seq__button {
+    min-height: 20px;
+    margin: 0;
+    padding: 1px 10px 1px 10px;
+    background-color: var(--alps-button-bg);
+    border-width: 1px;
+    border-color: var(--alps-button-line);
+    border-bottom-color: var(--alps-button-line-bottom);
+    border-radius: 3px;
+    color: var(--alps-button-text);
+}
+
+.alps-root .alps-seq__button:hover {
+    background-color: var(--alps-button-bg-hover);
+}
+
+.alps-root .alps-seq__button--on {
+    background-color: var(--alps-accent);
+    color: #ffffff;
+}
+
+.alps-root .alps-seq__button--on:hover {
+    background-color: var(--alps-accent);
+}
+
+.alps-root .alps-seq__button--small {
+    padding: 1px 0 1px 0;
+    width: 22px;
+}
+
+.alps-root .alps-seq__play {
+    min-width: 52px;
+}
+
+.alps-root .alps-seq__bpm {
+    width: 48px;
+}
+
+.alps-root .alps-seq__bpm .alps-numberbox,
+.alps-root .alps-seq__bpm .alps-numberbox__input {
+    width: 48px;
+}
+
+.alps-root .alps-seq__popup {
+    margin: 0;
+    min-width: 76px;
+}
+
+.alps-root .alps-seq__popup .unity-base-popup-field__input,
+.alps-root .alps-seq__popup .unity-popup-field__input {
+    min-height: 20px;
+    background-color: var(--alps-button-bg);
+    border-color: var(--alps-button-line);
+    border-bottom-color: var(--alps-button-line-bottom);
+    border-radius: 3px;
+    color: var(--alps-button-text);
+}
+
+.alps-root .alps-seq__show {
+    min-width: 160px;
+}
+
+/* ---------------------------------------------------------------- layout */
+
+.alps-seq__main {
+    flex-direction: row;
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.alps-seq__timeline {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    flex-direction: column;
+    background-color: #2b2b2b;
+}
+
+.alps-seq__top,
+.alps-seq__body,
+.alps-seq__bottom {
+    flex-direction: row;
+    flex-shrink: 0;
+}
+
+.alps-seq__body {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-height: 0;
+}
+
+.alps-seq__header {
+    width: 268px;
+    flex-shrink: 0;
+    border-right-width: 1px;
+    border-right-color: #1a1a1a;
+    overflow: hidden;
+}
+
+.alps-seq__header-column {
+    width: 268px;
+    flex-shrink: 0;
+    border-right-width: 1px;
+    border-right-color: #1a1a1a;
+}
+
+.alps-seq__header-content {
+    position: absolute;
+    left: 0;
+    right: 0;
+    top: 0;
+}
+
+.alps-seq__viewport {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    overflow: hidden;
+}
+
+.alps-seq__canvas {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+}
+
+.alps-seq__layer {
+    position: absolute;
+    left: 0;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    overflow: hidden;
+}
+
+.alps-seq__top-canvas {
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    flex-direction: column;
+}
+
+.alps-seq__ruler {
+    height: 22px;
+    flex-shrink: 0;
+    background-color: #333333;
+    overflow: hidden;
+    border-bottom-width: 1px;
+    border-bottom-color: #232323;
+}
+
+.alps-seq__above {
+    flex-shrink: 0;
+}
+
+.alps-seq__scroll-corner {
+    flex-shrink: 0;
+}
+
+.alps-seq__vscroll {
+    flex-shrink: 0;
+}
+
+.alps-seq__hscroll {
+    flex-grow: 1;
+}
+
+.alps-seq__bottom-spacer {
+    width: 268px;
+    flex-shrink: 0;
+    background-color: #2b2b2b;
+}
+
+.alps-seq__inspector {
+    width: 476px;
+    flex-shrink: 0;
+    background-color: #383838;
+    border-left-width: 1px;
+    border-left-color: #212121;
+}
+
+/* ---------------------------------------------------------------- header rows */
+
+.alps-seq__hrow {
+    flex-direction: row;
+    align-items: center;
+    padding: 0 5px 0 5px;
+    border-bottom-width: 1px;
+    border-bottom-color: #232323;
+    background-color: #3c3c3c;
+    overflow: hidden;
+    flex-shrink: 0;
+}
+
+.alps-seq__hrow--ruler {
+    height: 22px;
+    background-color: #333333;
+    color: var(--alps-text-hint);
+    font-size: 11px;
+}
+
+.alps-seq__hrow--track {
+    height: 30px;
+    padding-left: 2px;
+}
+
+.alps-seq__hrow--lane {
+    height: 34px;
+    padding-left: 34px;
+    background-color: #343434;
+    color: var(--alps-text-desc);
+    font-size: 11px;
+}
+
+.alps-seq__hrow--add {
+    height: 32px;
+    background-color: #333333;
+}
+
+.alps-seq__hrow--active {
+    background-color: #44505e;
+}
+
+.alps-seq__hrow--dragging {
+    opacity: 0.45;
+}
+
+.alps-seq__grip {
+    width: 10px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+.alps-root .alps-seq__tri {
+    width: 14px;
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+    color: #e6e6e6;
+    font-size: 10px;
+    -unity-text-align: middle-center;
+}
+
+.alps-root .alps-seq__hbutton {
+    flex-shrink: 0;
+    margin: 0;
+    padding: 0 3px 0 3px;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+    color: var(--alps-text-hint);
+    font-size: 13px;
+}
+
+.alps-root .alps-seq__hbutton:hover {
+    color: #ffffff;
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.alps-root .alps-seq__target {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin: 0 4px 0 2px;
+    height: 18px;
+}
+
+.alps-root .alps-seq__target .unity-object-field__input {
+    min-width: 0;
+}
+
+.alps-seq__chip {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.alps-seq__lane-name {
+    flex-grow: 1;
+    flex-shrink: 1;
+    overflow: hidden;
+}
+
+/* ---------------------------------------------------------------- canvas overlays */
+
+.alps-seq__playhead {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background-color: #ffffff;
+}
+
+.alps-seq__marquee {
+    position: absolute;
+    border-width: 1px;
+    border-color: #3a79bb;
+    background-color: rgba(58, 121, 187, 0.18);
+}
+
+.alps-seq__dropline {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 2px;
+    margin-top: -1px;
+    background-color: #3a79bb;
+}
+
+.alps-seq__note-label {
+    position: absolute;
+    font-size: 11px;
+    color: #f0f0f0;
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 0;
+    margin: 0;
+    -unity-text-align: upper-left;
+}
+
+.alps-seq__group-label {
+    position: absolute;
+    font-size: 9px;
+    -unity-font-style: bold;
+    color: #0d2416;
+    overflow: hidden;
+    white-space: nowrap;
+    padding: 0;
+    margin: 0;
+    -unity-text-align: middle-left;
+}
+
+.alps-seq__ruler-label {
+    position: absolute;
+    top: 0;
+    font-size: 11px;
+    color: var(--alps-text-hint);
+    padding: 3px 0 0 3px;
+    margin: 0;
+    white-space: nowrap;
+}
+
+.alps-seq__ruler-label--bar {
+    color: var(--alps-text);
+}
+
+.alps-seq__drop-hint {
+    position: absolute;
+    left: 0;
+    padding: 0 8px 0 8px;
+    color: var(--alps-text-hint);
+    font-size: 11px;
+    -unity-text-align: middle-left;
+    white-space: nowrap;
+}
+
+.alps-seq__drop-hint--on {
+    background-color: #2f3d4d;
+    color: #ffffff;
+}
+
+/* ---------------------------------------------------------------- empty state */
+
+.alps-seq__empty {
+    flex-grow: 1;
+    align-items: center;
+    justify-content: center;
+    padding: 24px;
+}
+
+.alps-seq__empty-text {
+    color: var(--alps-text-desc);
+    white-space: normal;
+    -unity-text-align: middle-center;
+    max-width: 520px;
+    margin-bottom: 10px;
+}
+
+/* The inspector's controls zero their own margins; in the toolbar they keep its spacing. */
+.alps-root .alps-seq__toolbar > .unity-base-field {
+    margin-right: 12px;
+}
+
+.alps-root .alps-seq__toolbar .alps-seq__group > .unity-base-field {
+    margin-right: 0;
+}
+
+.alps-root .alps-seq__toolbar > .alps-seq__button {
+    margin-right: 12px;
+}
+
+/* ---------------------------------------------------------------- first beat and metronome */
+
+.alps-root .alps-seq__first-beat,
+.alps-root .alps-seq__first-beat .alps-numberbox,
+.alps-root .alps-seq__first-beat .alps-numberbox__input {
+    width: 64px;
+}
+
+/* ---------------------------------------------------------------- reference audio lane */
+
+.alps-seq__hrow--audio {
+    height: 46px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+    padding: 2px 5px 2px 5px;
+    background-color: #333333;
+}
+
+.alps-seq__audio-line {
+    flex-direction: row;
+    align-items: center;
+    height: 20px;
+}
+
+.alps-seq__audio-label {
+    width: 56px;
+    flex-shrink: 0;
+    margin-right: 5px;
+    color: var(--alps-text-hint);
+    font-size: 11px;
+}
+
+.alps-root .alps-seq__audio-clip {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin: 0;
+    height: 18px;
+}
+
+.alps-root .alps-seq__audio-clip .unity-object-field__input {
+    min-width: 0;
+}
+
+.alps-root .alps-seq__audio-volume {
+    height: 18px;
+    margin-bottom: 0;
+}
+
+.alps-root .alps-seq__audio-volume .unity-base-field__label {
+    width: 56px;
+    min-width: 56px;
+    margin-right: 5px;
+    color: var(--alps-text-hint);
+    font-size: 11px;
+}
+
+.alps-root .alps-seq__audio-volume .alps-numberbox,
+.alps-root .alps-seq__audio-volume .alps-numberbox__input {
+    width: 48px;
+}
+
+.alps-seq__audio-lane {
+    height: 46px;
+    flex-shrink: 0;
+    overflow: hidden;
+    background-color: #262626;
+    border-bottom-width: 1px;
+    border-bottom-color: #232323;
+}
+
+.alps-seq__audio-chunk {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+}
+
+.alps-seq__audio-message {
+    position: absolute;
+    left: 8px;
+    top: 0;
+    bottom: 0;
+    color: var(--alps-text-hint);
+    font-size: 11px;
+    -unity-text-align: middle-left;
+    white-space: nowrap;
+}
+
+.alps-seq__first-beat-marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 11px;
+    cursor: resize-horizontal;
+}
+
+.alps-seq__first-beat-line {
+    position: absolute;
+    left: 5px;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background-color: #e8a33c;
+}
+
+.alps-seq__first-beat-flag {
+    position: absolute;
+    left: 5px;
+    top: 0;
+    height: 12px;
+    padding: 0 3px 0 3px;
+    margin: 0;
+    background-color: #e8a33c;
+    color: #1a1a1a;
+    font-size: 9px;
+    -unity-font-style: bold;
+    -unity-text-align: middle-center;
+    border-top-right-radius: 2px;
+    border-bottom-right-radius: 2px;
+}
+
+/* ---------------------------------------------------------------- tempo markers */
+
+.alps-seq__tempo {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    min-width: 8px;
+    flex-direction: column;
+    justify-content: flex-end;
+    padding-bottom: 1px;
+    cursor: resize-horizontal;
+}
+
+.alps-seq__tempo-line {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background-color: #e8a33c;
+}
+
+.alps-seq__tempo-label {
+    margin: 0 0 0 1px;
+    padding: 0 3px 0 3px;
+    height: 11px;
+    font-size: 9px;
+    -unity-font-style: bold;
+    color: #1a1a1a;
+    background-color: #e8a33c;
+    border-top-right-radius: 2px;
+    border-bottom-right-radius: 2px;
+    -unity-text-align: middle-left;
+}
+
+.alps-seq__tempo--dragging .alps-seq__tempo-label {
+    background-color: #ffc866;
+}
+
+.alps-root .alps-seq__tempo-edit {
+    position: absolute;
+    top: 2px;
+}
+
+.alps-root .alps-seq__tempo-edit .alps-numberbox,
+.alps-root .alps-seq__tempo-edit .alps-numberbox__input {
+    width: 72px;
+}
+
+/* ---------------------------------------------------------------- inspector pane */
+
+.alps-seq-insp {
+    flex-grow: 1;
+    min-height: 0;
+}
+
+.alps-seq-insp__scroll {
+    flex-grow: 1;
+}
+
+/* The pane's left border takes a pixel of its 476, so the right side gives one back and
+   three tiles of the catalog still fit a row. */
+.alps-seq-insp__content {
+    padding: 11px 11px 14px 12px;
+}
+
+.alps-seq-insp__empty {
+    color: var(--alps-text-desc);
+    padding: 4px 2px 4px 2px;
+    white-space: normal;
+}
+
+.alps-root .alps-seq-insp__first {
+    margin-top: 0;
+}
+
+.alps-root .alps-seq-insp__notice {
+    margin: 0 0 8px 0;
+}
+
+.alps-seq-insp__unit {
+    color: var(--alps-text-hint);
+    margin-right: 4px;
+    flex-shrink: 0;
+}
+
+.alps-seq-insp__hint {
+    color: var(--alps-text-hint);
+    white-space: normal;
+}
+
+.alps-seq-insp__grow {
+    flex-grow: 1;
+}
+
+.alps-root .alps-seq-insp__row {
+    flex-wrap: wrap;
+    min-height: 18px;
+}
+
+.alps-root .alps-seq-insp__row > .unity-base-field,
+.alps-root .alps-seq-insp__spread > .unity-base-field {
+    margin-right: 9px;
+}
+
+.alps-root .alps-seq-insp__spread > .alps-animatable__field {
+    margin-right: 0;
+}
+
+.alps-root .alps-seq-insp__spread > #alps-seq-insp-flag-s {
+    margin-left: 9px;
+}
+
+.alps-root #alps-seq-insp-flag-oddeven .alps-rangeflag__box {
+    width: auto;
+    min-width: 24px;
+    padding: 0 4px 0 4px;
+}
+
+.alps-root .alps-seq-insp__button {
+    margin-right: 6px;
+}
+
+.alps-root .alps-seq-insp__object {
+    flex-grow: 1;
+    flex-shrink: 1;
+    flex-basis: 0;
+    min-width: 0;
+    margin: 0;
+    height: 18px;
+}
+
+.alps-root .alps-seq-insp__object .unity-object-field__input {
+    min-width: 0;
+}
+
+.alps-seq-insp__tags {
+    flex-direction: row;
+    flex-wrap: wrap;
+    flex-grow: 1;
+}
+
+.alps-seq-insp__tag {
+    flex-direction: row;
+    align-items: center;
+    margin-right: 9px;
+}
+
+.alps-seq-insp__tag-chip {
+    width: 8px;
+    height: 8px;
+    border-radius: 2px;
+    margin-right: 4px;
+}
+
+.alps-root .alps-seq-insp__row .alps-textbox {
+    height: 18px;
+}

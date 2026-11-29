@@ -14,6 +14,9 @@ namespace AdzukiSoft.ALPS.Editor
     /// </summary>
     internal static class AlpsMixedField
     {
+        /// <summary>The dash a mixed control shows, the same glyph Unity uses.</summary>
+        public const string MixedText = "—";
+
         public static void Set<T>(BaseField<T> field, T newValue, Action<T> setBase)
         {
             if (!field.showMixedValue)

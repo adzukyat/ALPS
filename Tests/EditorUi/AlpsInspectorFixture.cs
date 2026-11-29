@@ -1,125 +1,97 @@
+using System.Collections.Generic;
+using System.Linq;
+using AdzukiSoft.ALPS.Editor;
 using UnityEngine;
 
 namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
-    /// A representative, fully populated clip with every effect kind, ranges, own
-    /// phases, a gradient stop and an open gobo picker, so the layout tests exercise
-    /// the widest rows rather than the model's defaults.
+    /// What the layout tests measure, at its widest rather than at the model's defaults: shows
+    /// for the ALPS Timeline's inspector pane (a note of every kind with spreads, a gradient, an
+    /// open gobo picker and two values where a motion has them; one note; a track), and the
+    /// container's arrangement.
     /// </summary>
     public static class AlpsInspectorFixture
     {
-        public static AlpsClipEffectSet Build()
+        /// <summary>
+        /// A show for the view the layout audit names: "Notes" holds a note of every kind on one
+        /// track, "Note" a brightness note, and "Track" an empty track whose row is touched.
+        /// </summary>
+        public static AlpsSequencerSample BuildShow(string view)
         {
-            var set = new AlpsClipEffectSet
+            var sample = new AlpsSequencerSample(false);
+            var sequence = sample.Sequence;
+            sequence.bpm = 128f;
+            var track = sequence.AddTrack(AlpsEffectKind.Move, AlpsEffectKind.Brightness);
+            if (view == "Track")
             {
-                order = AlpsOrderMode.Normal,
-                phaseExpanded = true,
+                return sample;
+            }
+
+            var brightness = sequence.AddNote(track, AlpsEffectKind.Brightness, 0f, 8f);
+            brightness.effect.brightnessMotion = AlpsBrightnessMotion.Chase;
+            brightness.effect.level = AlpsSpreadValue.Spread(100f, 40f);
+            brightness.repeat = 1f;
+            brightness.hit = 0.75f;
+            brightness.fadeIn = 0.25f;
+            brightness.fadeOut = 0.25f;
+            brightness.lag = 0.125f;
+            if (view == "Note")
+            {
+                return sample;
+            }
+
+            var move = sequence.AddNote(track, AlpsEffectKind.Move, 0f, 8f);
+            move.effect.moveMotion = AlpsMoveMotion.Swing;
+            move.effect.pan = AlpsSpreadValue.Spread(-45f, 45f);
+            move.effect.tilt = AlpsSpreadValue.OddEven(20f, 60f);
+            move.effect.blackoutOnReturn = true;
+            move.effect.blackoutFadeIn = 0.125f;
+            move.effect.blackoutFadeOut = 0.25f;
+            move.repeat = 2f;
+            move.fadeIn = 1f;
+            move.fadeOut = 1f;
+
+            var cone = sequence.AddNote(track, AlpsEffectKind.Cone, 0f, 8f);
+            cone.effect.coneMotion = AlpsConeMotion.Sway;
+            cone.effect.width = AlpsSpreadValue.Spread(8f, 30f);
+            cone.fadeIn = 2f;
+            cone.fadeOut = 2f;
+
+            var color = sequence.AddNote(track, AlpsEffectKind.Color, 0f, 8f);
+            color.effect.colors = new List<AlpsColorStop>
+            {
+                new AlpsColorStop(new Color32(0xE0, 0x4F, 0x5F, 0xFF)),
+                new AlpsColorStop(new Color32(0x3F, 0xA9, 0xF5, 0xFF)),
+                BuildGradientStop(),
+                new AlpsColorStop(new Color32(0x10, 0x10, 0x14, 0xFF)),
             };
 
-            set.phase.mode = AlpsPhaseMode.Wave;
-            set.phase.ease = AlpsEaseType.InOutCubic;
-            // Every part of the wave has a share, so each gets its percentage laid out.
-            set.phase.SetShares(0.4f, 0.2f, 0.25f);
-            set.phase.fixtureGroupSize = 2;
-            set.phase.spread = 1.25f;
-            set.phase.beatsPerCycle = 2f;
-            set.phase.inverse = false;
+            sequence.AddNote(track, AlpsEffectKind.Flicker, 0f, 8f).fadeIn = 1f;
+            var gobo = sequence.AddNote(track, AlpsEffectKind.Gobo, 0f, 8f);
+            gobo.effect.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(3), new AlpsGoboStop(AlpsGoboStop.OffIndex), new AlpsGoboStop(5) };
+            gobo.effect.goboRotationBeats = 4f;
+            gobo.effect.goboFixtureStaggerDegrees = 15f;
 
-            // Move: both axes ranged, Tilt moving between two spreads and Pan on its own Forward
-            // phase, so the stacked spread sliders and the range frame are both measured.
-            var move = set.Add(AlpsEffectKind.Move);
-            move.tilt.isRange = true;
-            move.tilt.range = new Vector2(-40f, 35f);
-            move.tilt.value = 10f;
-            move.tilt.hasSpread = true;
-            move.tilt.spreadRange = new Vector2(-10f, 20f);
-            move.tilt.spreadRangeEnd = new Vector2(35f, -40f);
-            move.pan.isRange = true;
-            move.pan.range = new Vector2(-90f, 90f);
-            move.pan.useOwnPhase = true;
-            move.pan.ownPhase.SetShares(1f, 0f, 0f);
-            move.pan.ownPhase.ease = AlpsEaseType.Linear;
-            move.pan.ownPhase.fixtureGroupSize = 1;
-            move.pan.ownPhase.spread = 0.5f;
-            move.pan.ownPhase.spreadInBeats = true;
-            move.pan.ownPhase.spreadBeats = 2f;
-            move.pan.ownPhase.beatsPerCycle = 4f;
-            move.pan.ownPhase.inverse = true;
-            move.panTiltPhaseOffsetDegrees = 90f;
-            // Set before the odd copy below, so both the angle and the circle card measure it.
-            move.blackoutOnReturn = true;
-            move.blackoutFadeIn = 0.1f;
-            move.blackoutFadeOut = 0.35f;
-
-            // Move again: the odd copy turns in a circle, so those rows get measured too.
-            var circle = set.Add(AlpsEffectKind.Move);
-            circle.moveMode = AlpsMoveMode.Circle;
-            circle.circleCenterTilt.value = 35f;
-            circle.circleCenterPan.value = -120f;
-            circle.circleCenterPan.hasSpread = true;
-            circle.circleCenterPan.spreadRange = new Vector2(-120f, -165f);
-            circle.circleRadius.isRange = true;
-            circle.circleRadius.range = new Vector2(5f, 22.5f);
-            circle.circleAspect = 1.5f;
-
-            // Cone
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneWidth.isRange = true;
-            cone.coneWidth.range = new Vector2(8f, 30f);
-            cone.coneLength.isRange = true;
-            cone.coneLength.range = new Vector2(0f, 14f);
-
-            // Color: palette of red / blue / gradient (selected) / black, split even / odd.
-            var color = set.Add(AlpsEffectKind.Color);
-            color.colorStops.Clear();
-            color.colorStops.Add(new AlpsColorStop(new Color32(0xE0, 0x4F, 0x5F, 0xFF)));
-            color.colorStops.Add(new AlpsColorStop(new Color32(0x3F, 0xA9, 0xF5, 0xFF)));
-            color.colorStops.Add(BuildGradientStop());
-            color.colorStops.Add(new AlpsColorStop(new Color32(0x10, 0x10, 0x14, 0xFF)));
-            color.selectedColorStop = 2;
-            color.colorPhasing.isRange = true;
-            color.colorPhasing.timing = AlpsTimingMode.PerCycle;
-
-            set.Add(AlpsEffectKind.Color);
-            set.effects[set.IndexOf(AlpsEffectKind.Color, AlpsParity.Odd)].expanded = false;
-
-            // Brightness, still carrying a blackout from before the move took it.
-            var brightness = set.Add(AlpsEffectKind.Brightness);
-            brightness.brightness.value = 100f;
-            brightness.blackoutOnReturn = true;
-            brightness.blackoutFadeIn = 0.1f;
-            brightness.blackoutFadeOut = 0.35f;
-            brightness.phaseOffset = 0.25f;
-
-            // Gobo: a blink sequence (OFF appears twice) with the + picker open, so the
-            // audit lays out the picker's full row of OFF plus every patterned gobo.
-            var gobo = set.Add(AlpsEffectKind.Gobo);
-            gobo.goboStops.Add(new AlpsGoboStop());
-            gobo.goboStops.Add(new AlpsGoboStop(2));
-            gobo.goboStops.Add(new AlpsGoboStop());
-            gobo.goboStops.Add(new AlpsGoboStop(3));
-            gobo.selectedGoboStop = 1;
-            gobo.goboPickerExpanded = true;
-            gobo.goboPhasing.isRange = true;
-            gobo.goboRotationBeats = 8f;
-            gobo.goboFixtureStaggerDegrees = 45f;
-
-            return set;
+            var laser = sequence.AddNote(track, AlpsEffectKind.Laser, 0f, 8f);
+            laser.effect.laserBeams = AlpsSpreadValue.Spread(4f, 16f);
+            laser.effect.laserSpinBeats = 8f;
+            sequence.Sanitize();
+            return sample;
         }
 
-        /// <summary>
-        /// A clip whose cards end on a parameter row: nothing on them follows a phase, so
-        /// the phase offset row below the parameters stays hidden. The cone ends on a spread.
-        /// </summary>
-        public static AlpsClipEffectSet BuildPlain()
+        /// <summary>Selects what <see cref="BuildShow"/> made for <paramref name="view"/>: every note, or the track's row.</summary>
+        public static void Select(AlpsSequencerWindow window, string view)
         {
-            var set = new AlpsClipEffectSet();
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneLength.hasSpread = true;
-            cone.coneLength.spreadRange = new Vector2(2f, 6f);
-            set.Add(AlpsEffectKind.Brightness);
-            return set;
+            var sequence = window.Document.Sequence;
+            if (view == "Track")
+            {
+                window.State.ClearSelection();
+                window.State.SetRow(sequence.tracks[0].id, null);
+                return;
+            }
+
+            window.State.Select(sequence.notes.Select(note => note.id));
         }
 
         /// <summary>

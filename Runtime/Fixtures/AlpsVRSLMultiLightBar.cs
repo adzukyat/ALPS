@@ -46,7 +46,7 @@ namespace AdzukiSoft.ALPS
             foreach (var renderer in fixture.objRenderers)
             {
                 var material = renderer != null ? renderer.sharedMaterial : null;
-                if (material != null && material.shader != null && material.shader.name.EndsWith(ShaderName))
+                if (material != null && material.shader != null && material.shader.name.EndsWith(ShaderName, System.StringComparison.Ordinal))
                 {
                     return true;
                 }

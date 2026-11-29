@@ -1,13 +1,27 @@
 // The show evaluator. Reads the compiled show from one float texture laid out by
-// AlpsShowPlayer.PackShowData and gives the frame of one fixture, for the preview and the
-// Udon player alike.
+// AlpsShowPlayer.PackShowData and gives the frame of one fixture at a time in sequence seconds,
+// for the preview and the Udon player alike.
 //
-// Every index and constant here mirrors AlpsShowLayout and PackShowData. Changing the
-// layout on one side means changing it here too.
+// It reads the show only through AlpsRead, has no recursion, and only scalars, small fixed
+// arrays and bounded loops, which is what a pixel shader runs. Every index and constant here
+// mirrors AlpsShowLayout and PackShowData. Changing the layout on one side means changing it
+// here too.
 //
-// Each value, phase and ease is worked out at a single place in the code, inside loops the
-// compiler keeps as loops. Calling them from every effect instead has the compiler inline
-// them over and over, which is what makes a shader like this take minutes to compile.
+// How a frame is made:
+//   1. The time becomes a beat through the tempo table, and the beat picks a time bucket.
+//   2. The bucket's moves give the held pose: the move that ended last before the beat.
+//   3. For each kind, the bucket's notes are walked in order (track, then lane position). Each
+//      lane (a track's notes of that kind) the fixture belongs to gives its active note, the last
+//      one under way, and AlpsComposeLane turns it into the lane's value: it walks back over what
+//      the note comes in from (at most ALPS_MAX_DEPTH steps), then folds forward, blending each
+//      piece over what was before it by its fade in weight. A lane covers the tracks above it.
+//   4. Channels no lane drives keep the fixture's default, brightness is dark unless lit, and a
+//      move's blackout on return darkens it last.
+//
+// The shader compiles in seconds only because each piece is evaluated at one place in the
+// code: AlpsEvalPiece is called only from the fold loop of AlpsComposeLane, and AlpsComposeLane
+// only from the bucket loop, whose held pose is an extra first pass rather than a second call.
+// Calling them from more places has the compiler inline them over and over.
 
 #ifndef ALPS_EVALUATOR_INCLUDED
 #define ALPS_EVALUATOR_INCLUDED
@@ -15,20 +29,20 @@
 Texture2D<float> _AlpsData;
 float _AlpsTime;
 
-// --- Data texture header, mirrored from AlpsShowPlayer.PackShowData -------------------
+// --- Data texture header, mirrored from AlpsShowLayout and AlpsShowPlayer.PackShowData ---
 
 #define ALPS_DATA_WIDTH 1024
-#define ALPS_HEADER_CLIPS 1
-#define ALPS_HEADER_CLIP_COUNT 2
+#define ALPS_HEADER_NOTES 1
+#define ALPS_HEADER_NOTE_COUNT 2
 #define ALPS_HEADER_EFFECTS 3
-#define ALPS_HEADER_PARAMETERS 4
+#define ALPS_HEADER_TEMPO 4
 #define ALPS_HEADER_COLORS 5
 #define ALPS_HEADER_GOBOS 6
 #define ALPS_HEADER_POSITIONS 7
 #define ALPS_HEADER_BUCKET_START 8
 #define ALPS_HEADER_BUCKET_COUNT 9
-#define ALPS_HEADER_BUCKET_CLIPS 10
-#define ALPS_HEADER_BUCKET_SECONDS 11
+#define ALPS_HEADER_BUCKET_NOTES 10
+#define ALPS_HEADER_BUCKET_BEATS 11
 #define ALPS_HEADER_GROUP_COUNT 12
 #define ALPS_HEADER_GROUPS 13
 #define ALPS_HEADER_GROUP_INDEX 14
@@ -40,6 +54,9 @@ float _AlpsTime;
 #define ALPS_HEADER_AIM 20
 #define ALPS_HEADER_PENLIGHT 21
 #define ALPS_HEADER_PENLIGHT_AREAS 22
+#define ALPS_HEADER_TEMPO_COUNT 23
+#define ALPS_HEADER_BUCKET_ORIGIN 24
+#define ALPS_HEADER_EFFECT_COUNT 25
 
 #define ALPS_FIXTURE_INFO_STRIDE 8
 // AlpsShowPlayer.InfoIdleSpin, how fast a mirror ball's gobo angle turns where no gobo turns it.
@@ -77,13 +94,6 @@ float AlpsLight(float tint, float level)
 
 // --- Layout constants, mirrored from AlpsShowLayout -----------------------------------
 
-#define PhaseWave 0
-#define PhaseRandom 1
-#define PhaseInOut 2
-#define InOutInOnly 0
-#define InOutBoth 1
-#define InOutOutOnly 2
-#define TimingPerCycle 1
 #define KindMove 0
 #define KindCone 1
 #define KindColor 2
@@ -91,76 +101,120 @@ float AlpsLight(float tint, float level)
 #define KindFlicker 4
 #define KindGobo 5
 #define KindLaser 6
-#define ParityEven 1
-#define ParityOdd 2
-#define MoveCircle 1
-#define MoveTrackUser 2
+#define KindCount 7
 
-#define PhaseMode 0
-#define PhaseEase 1
-#define PhaseRise 2
-#define PhaseHoldHigh 3
-#define PhaseFall 4
-#define PhaseDelay 6
-#define PhaseBeatsPerCycle 7
-#define PhaseInverse 8
-#define PhaseFallEase 9
-#define PhaseFireChance 10
-#define PhaseInBeats 11
-#define PhaseOutBeats 12
-#define PhaseLastDelay 13
-#define PhaseInOutMode 14
-#define PhaseStride 15
-#define WaveMaxCycles 3
+#define MoveFixed 0
+#define MoveSwing 1
+#define MoveCircle 2
+#define MoveRandom 3
+#define MoveTrack 4
+#define BrightnessOn 0
+#define BrightnessChase 1
+#define BrightnessRandom 2
+#define ColorFlow 0
+#define ColorRandom 1
+#define ConeFixed 0
+#define ConeSway 1
+#define ConeRandom 2
 
-#define ClipStart 0
-#define ClipEnd 1
-#define ClipMixInDuration 2
-#define ClipMixOutDuration 3
-#define ClipLayer 4
-#define ClipGroup 5
-#define ClipEffectStart 6
-#define ClipEffectCount 7
-#define ClipSeed 9
-#define ClipBpm 10
-#define ClipPositionStart 11
-#define ClipIn 12
-#define ClipMoves 13
-#define ClipPhase 14
-#define CurveSamples 16
-#define ClipMixInCurve (ClipPhase + PhaseStride)
-#define ClipMixOutCurve (ClipMixInCurve + CurveSamples)
-#define ClipStride (ClipMixOutCurve + CurveSamples)
+#define ShapeSine 0
+#define ShapePush 1
+
+#define SpreadSame 0
+#define SpreadSpread 1
+#define SpreadOddEven 2
+
+#define NoteStart 0
+#define NoteEnd 1
+#define NoteKind 2
+#define NoteTrack 3
+#define NoteEffect 4
+#define NoteTarget 5
+#define NotePositions 6
+#define NotePositionCount 7
+#define NoteFadeIn 8
+#define NoteFadeOut 9
+#define NoteShape 10
+#define NoteLag 11
+#define NoteRepeat 12
+#define NoteHit 13
+#define NoteFirstHit 14
+#define NoteSource 15
+#define NoteOrd 16
+#define NotePrev 17
+#define NotePrevAbuts 18
+#define NoteHasReturn 19
+#define NoteOrigin 20
+#define NotePose 21
+#define NoteStride 22
 
 #define EffectKind 0
-#define EffectParity 1
-#define EffectParamStart 2
-#define EffectPaletteStart 3
-#define EffectPaletteCount 4
+#define EffectMotion 1
+#define EffectPaletteStart 2
+#define EffectPaletteCount 3
+#define EffectSeed 4
 #define EffectScalarA 5
 #define EffectScalarB 6
 #define EffectScalarC 7
 #define EffectScalarD 8
 #define EffectScalarE 9
-#define EffectPhaseOffset 10
-#define EffectBlackout 11
-#define EffectBlackoutFadeIn 12
-#define EffectBlackoutFadeOut 13
-#define EffectStride 14
+#define EffectScalarF 10
+#define EffectScalarG 11
+#define EffectScalarH 12
+#define EffectScalarI 13
+#define EffectScalarJ 14
+#define EffectScalarK 15
+#define EffectScalarL 16
+#define EffectValue0 17
+#define EffectValue1 20
+#define EffectValue2 23
+#define EffectValue3 26
+#define EffectStride 29
+#define ValueMode 0
+#define ValueA 1
+#define ValueB 2
 
-#define ParamValue 0
-#define ParamRangeMin 1
-#define ParamRangeMax 2
-#define ParamIsRange 3
-#define ParamSpread 4
-#define ParamSpreadMin 5
-#define ParamSpreadMax 6
-#define ParamHasSpread 7
-#define ParamTiming 8
-#define ParamUseOwnPhase 9
-#define ParamOwnPhase 10
-#define ParamStride (ParamOwnPhase + PhaseStride)
+#define MoveTrackSpeed EffectScalarC
+#define MoveTrackUser EffectScalarD
+#define MoveBlackout EffectScalarE
+#define MoveBlackoutFadeIn EffectScalarF
+#define MoveBlackoutFadeOut EffectScalarG
+#define MoveCircleRadius EffectScalarH
+#define MoveCircleAspect EffectScalarI
+#define MoveCircleDirection EffectScalarJ
+#define MoveRandomPan EffectScalarK
+#define MoveRandomTilt EffectScalarL
+#define MovePan EffectValue0
+#define MoveTilt EffectValue1
+#define MoveSwingPan EffectValue2
+#define MoveSwingTilt EffectValue3
+#define BrightnessChaseCount EffectScalarA
+#define BrightnessChaseEvery EffectScalarB
+#define BrightnessChaseBounce EffectScalarC
+#define BrightnessRandomCount EffectScalarD
+#define BrightnessLevel EffectValue0
+#define BrightnessReturnLevel EffectValue1
+#define ColorOffset EffectScalarA
+#define ConeRandomMin EffectScalarA
+#define ConeRandomMax EffectScalarB
+#define ConeWidth EffectValue0
+#define ConeReturnWidth EffectValue1
+#define FlickerSpeed EffectScalarA
+#define FlickerStrength EffectScalarB
+#define FlickerStagger EffectScalarC
+#define GoboRotationBeats EffectScalarA
+#define GoboStagger EffectScalarB
+#define LaserSpinBeats EffectScalarA
+#define LaserFlatness EffectValue0
+#define LaserBeams EffectValue1
+#define LaserThickness EffectValue2
 
+#define TempoBeat 0
+#define TempoSeconds 1
+#define TempoBeatsPerSecond 2
+#define TempoStride 3
+
+#define CurveSamples 16
 #define ColorIsGradient 0
 #define ColorSolid 1
 #define ColorGradient 4
@@ -191,14 +245,46 @@ float AlpsLight(float tint, float level)
 // AlpsShowPlayer.GpuFrameTexels, the RGBA texels a fixture's row of the frames takes.
 #define ALPS_FRAME_TEXELS 5
 
-// How long before the end of the clip that last turned a head its stopping pose is taken,
-// inside the clip, where it still weighs something.
-#define ALPS_HOLD_LEAD 0.001
-
-// Most values one effect reads: a circle's turn, its center tilt and pan, and its radius.
-#define ALPS_MAX_SLOTS 4
+// AlpsShowLayout's evaluation constants: the tolerance on comparisons of beats, how far back a
+// lane walks, how many intervals a hit runs on over, how many positions a random light ranks,
+// and a beat that stands for "never ends".
+//
+// Past beat 2048 a float beat steps by more than twice ALPS_EPS, so a beat plus or minus it is the
+// beat itself. Every comparison within ALPS_EPS is therefore made on a difference of two beats,
+// which a float takes exactly when they are near each other, and a repeating note's pieces are
+// counted from its first hit (AlpsFrameOf), so that where a hit starts, where the hit before it
+// ends and how far into it a time is come from small numbers however late the show is.
+#define ALPS_EPS 1e-4
+#define ALPS_MAX_DEPTH 8
+#define ALPS_CHAIN_LEVELS 9
+#define ALPS_HIT_MAX 16
+#define ALPS_MAX_POSITIONS 1300
+#define ALPS_INFINITY 1e30
 
 #define ALPS_PI 3.14159265358979
+
+// A piece is what one note gives over a stretch of time: a note that does not repeat is one
+// piece (whole); a repeating one is its hits and the rests after them, and repeating brightness
+// is taken whole as its pattern of hits. ext carries a repeating note's hits on past its end,
+// for while the note after it fades in.
+#define ALPS_PART_WHOLE 0
+#define ALPS_PART_HIT 1
+#define ALPS_PART_REST 2
+#define ALPS_PART_PATTERN 3
+
+// How a level of a lane's chain combines with what is before it: its own value at full weight,
+// blended over what is before by its weight, or not reached yet, which shows what is before.
+#define ALPS_TYPE_OWN 0
+#define ALPS_TYPE_BLEND 1
+#define ALPS_TYPE_NOT_REACHED 2
+
+// What lies under the bottom of a lane's chain: nothing, since the bottom level has full
+// weight; what is under the lane (the tracks above, or dark for brightness); the same, and with
+// nothing there the note before as it ended; or the held pose, the move kind's first pass.
+#define ALPS_TERM_NONE 0
+#define ALPS_TERM_UNDER 1
+#define ALPS_TERM_UNDER_FROZEN 2
+#define ALPS_TERM_HELD 3
 
 // --- Data access -------------------------------------------------------------------------
 
@@ -215,17 +301,19 @@ int AlpsReadInt(int index)
 // Sections of the data texture, read once per evaluation.
 struct AlpsShow
 {
-    int clips;
-    int clipCount;
+    int notes;
+    int noteCount;
     int effects;
-    int parameters;
+    int tempo;
+    int tempoCount;
     int colors;
     int gobos;
     int positions;
     int bucketStart;
     int bucketCount;
-    int bucketClips;
-    float bucketSeconds;
+    int bucketNotes;
+    float bucketBeats;
+    float bucketOrigin;
     int groupCount;
     int groups;
     int groupIndex;
@@ -240,17 +328,19 @@ struct AlpsShow
 AlpsShow AlpsLoadShow()
 {
     AlpsShow show;
-    show.clips = AlpsReadInt(ALPS_HEADER_CLIPS);
-    show.clipCount = AlpsReadInt(ALPS_HEADER_CLIP_COUNT);
+    show.notes = AlpsReadInt(ALPS_HEADER_NOTES);
+    show.noteCount = AlpsReadInt(ALPS_HEADER_NOTE_COUNT);
     show.effects = AlpsReadInt(ALPS_HEADER_EFFECTS);
-    show.parameters = AlpsReadInt(ALPS_HEADER_PARAMETERS);
+    show.tempo = AlpsReadInt(ALPS_HEADER_TEMPO);
+    show.tempoCount = AlpsReadInt(ALPS_HEADER_TEMPO_COUNT);
     show.colors = AlpsReadInt(ALPS_HEADER_COLORS);
     show.gobos = AlpsReadInt(ALPS_HEADER_GOBOS);
     show.positions = AlpsReadInt(ALPS_HEADER_POSITIONS);
     show.bucketStart = AlpsReadInt(ALPS_HEADER_BUCKET_START);
     show.bucketCount = AlpsReadInt(ALPS_HEADER_BUCKET_COUNT);
-    show.bucketClips = AlpsReadInt(ALPS_HEADER_BUCKET_CLIPS);
-    show.bucketSeconds = AlpsRead(ALPS_HEADER_BUCKET_SECONDS);
+    show.bucketNotes = AlpsReadInt(ALPS_HEADER_BUCKET_NOTES);
+    show.bucketBeats = AlpsRead(ALPS_HEADER_BUCKET_BEATS);
+    show.bucketOrigin = AlpsRead(ALPS_HEADER_BUCKET_ORIGIN);
     show.groupCount = AlpsReadInt(ALPS_HEADER_GROUP_COUNT);
     show.groups = AlpsReadInt(ALPS_HEADER_GROUPS);
     show.groupIndex = AlpsReadInt(ALPS_HEADER_GROUP_INDEX);
@@ -263,82 +353,136 @@ AlpsShow AlpsLoadShow()
     return show;
 }
 
+int AlpsNoteRow(AlpsShow show, int note)
+{
+    return show.notes + note * NoteStride;
+}
+
+int AlpsEffectRow(AlpsShow show, int note)
+{
+    return show.effects + AlpsReadInt(AlpsNoteRow(show, note) + NoteEffect) * EffectStride;
+}
+
+// Position of a fixture in a target, or -1 when it is not a member.
+int AlpsMemberOf(AlpsShow show, int target, int fixture)
+{
+    if (target < 0 || target >= show.groups || fixture < 0 || fixture >= show.groupColumns) return -1;
+    return AlpsReadInt(show.groupIndex + target * show.groupColumns + fixture);
+}
+
+int AlpsPositionK(AlpsShow show, int note, int member)
+{
+    return AlpsReadInt(show.positions + AlpsReadInt(AlpsNoteRow(show, note) + NotePositions) + member * 2);
+}
+
+bool AlpsPositionMirrored(AlpsShow show, int note, int member)
+{
+    return AlpsRead(show.positions + AlpsReadInt(AlpsNoteRow(show, note) + NotePositions) + member * 2 + 1) > 0.5;
+}
+
 // --- Scalar helpers ----------------------------------------------------------------------
 
-float AlpsOutBounce(float t)
+int AlpsImod(int a, int n)
 {
-    if (t < 1.0 / 2.75) return 7.5625 * t * t;
-    if (t < 2.0 / 2.75) { t -= 1.5 / 2.75; return 7.5625 * t * t + 0.75; }
-    if (t < 2.5 / 2.75) { t -= 2.25 / 2.75; return 7.5625 * t * t + 0.9375; }
-    t -= 2.625 / 2.75;
-    return 7.5625 * t * t + 0.984375;
+    int m = a % n;
+    return m < 0 ? m + n : m;
 }
 
-// AlpsPhaseCurve.Ease. Powers are spelled out, since pow is undefined for a negative base
-// on the GPU. The three bounce eases share one bounce, as base + scale * bounce(x).
-float AlpsEase(int type, float t)
+// a / b rounded down, for a negative a too.
+int AlpsFloorDiv(int a, int b)
 {
-    t = saturate(t);
-    if (type == 10 || type == 16 || type == 17)
-    {
-        float x = t;
-        float base = 0.0;
-        float scale = 1.0;
-        if (type == 16)
-        {
-            x = 1.0 - t;
-            base = 1.0;
-            scale = -1.0;
-        }
-        else if (type == 17)
-        {
-            bool first = t < 0.5;
-            x = first ? 1.0 - 2.0 * t : 2.0 * t - 1.0;
-            base = 0.5;
-            scale = first ? -0.5 : 0.5;
-        }
-
-        return base + scale * AlpsOutBounce(x);
-    }
-
-    if (type == 1) return 1.0 - cos(t * ALPS_PI * 0.5);
-    if (type == 2) return sin(t * ALPS_PI * 0.5);
-    if (type == 3) return -(cos(ALPS_PI * t) - 1.0) * 0.5;
-    if (type == 4) return t * t;
-    if (type == 5) return 1.0 - (1.0 - t) * (1.0 - t);
-    if (type == 6)
-    {
-        float u = -2.0 * t + 2.0;
-        return t < 0.5 ? 4.0 * t * t * t : 1.0 - u * u * u * 0.5;
-    }
-    if (type == 7) return t <= 0.0 ? 0.0 : exp2(10.0 * t - 10.0);
-    if (type == 8) return t >= 1.0 ? 1.0 : 1.0 - exp2(-10.0 * t);
-    if (type == 9)
-    {
-        float u = t - 1.0;
-        return 1.0 + 2.70158 * u * u * u + 1.70158 * u * u;
-    }
-    if (type == 11) return t * t * t;
-    if (type == 12) return 1.0 - (1.0 - t) * (1.0 - t) * (1.0 - t);
-    if (type == 13)
-    {
-        float u = -2.0 * t + 2.0;
-        return t < 0.5 ? 2.0 * t * t : 1.0 - u * u * 0.5;
-    }
-    if (type == 14) return 2.70158 * t * t * t - 1.70158 * t * t;
-    if (type == 15)
-    {
-        float c2 = 1.70158 * 1.525;
-        float a = 2.0 * t;
-        float b = 2.0 * t - 2.0;
-        return t < 0.5
-            ? a * a * ((c2 + 1.0) * 2.0 * t - c2) * 0.5
-            : (b * b * ((c2 + 1.0) * (t * 2.0 - 2.0) + c2) + 2.0) * 0.5;
-    }
-    return t;
+    int q = a / b;
+    return (q * b != a && ((a < 0) != (b < 0))) ? q - 1 : q;
 }
 
-// Smooth 2D value noise in 0..1, AlpsPhaseCurve.Noise.
+float AlpsWrap360(float a)
+{
+    return a - floor(a / 360.0) * 360.0;
+}
+
+// The shape of a fade: sine eases in and out, push (OutCubic) moves fast and settles both
+// ways. AlpsEaseIn takes how far a fade in has gone, AlpsEaseBack how much of a fade out is left.
+float AlpsEaseIn(int shape, float x)
+{
+    if (shape == ShapePush)
+    {
+        float u = 1.0 - x;
+        return 1.0 - u * u * u;
+    }
+
+    return -(cos(ALPS_PI * x) - 1.0) * 0.5;
+}
+
+float AlpsEaseBack(int shape, float x)
+{
+    if (shape == ShapePush) return x * x * x;
+    return -(cos(ALPS_PI * x) - 1.0) * 0.5;
+}
+
+// An integer hash of three numbers, in 32 bit unsigned maths, so the editor's C# copy of it
+// (AlpsSequenceEditing.Hash) agrees bit for bit. Compared as uints, never as floats.
+uint AlpsHashU(int a, int b, int c)
+{
+    uint h = (asuint(a) * 374761393u) ^ (asuint(b) * 668265263u) ^ (asuint(c + 1) * 1274126177u);
+    h = (h ^ (h >> 13)) * 1103515245u;
+    h ^= h >> 16;
+    h *= 2246822519u;
+    h ^= h >> 13;
+    return h;
+}
+
+// The hash as 0..1. A float has 24 bits, so only continuous values use this.
+float AlpsHash01(int a, int b, int c)
+{
+    return AlpsHashU(a, b, c) / 4294967296.0;
+}
+
+// floor(hash * n / 2^32), exactly in 32 bit integers, for n below 32768.
+int AlpsHashIndex(uint h, int n)
+{
+    uint hi = h >> 16;
+    uint lo = h & 0xffffu;
+    return (int)((hi * (uint)n + ((lo * (uint)n) >> 16)) >> 16);
+}
+
+// Whether a random light picking <count> of <np> positions picks position k: the rank of k's
+// hash among the hashes of all positions, ties broken by position.
+bool AlpsRankPicks(int key, int np, int k, int count)
+{
+    uint own = AlpsHashU(k, key, 77);
+    int rank = 0;
+    bool picked = true;
+    [loop]
+    for (int o = 0; o < ALPS_MAX_POSITIONS; o++)
+    {
+        if (o >= np) break;
+        uint h = AlpsHashU(o, key, 77);
+        if (h < own || (h == own && o < k))
+        {
+            rank++;
+            if (rank >= count)
+            {
+                picked = false;
+                break;
+            }
+        }
+    }
+
+    return picked;
+}
+
+// A spread value: a + b * k, or a or b by k's parity (positions counted from 1).
+float AlpsSpreadValue(int at, int k)
+{
+    int mode = AlpsReadInt(at + ValueMode);
+    float a = AlpsRead(at + ValueA);
+    float b = AlpsRead(at + ValueB);
+    if (mode == SpreadSpread) return a + b * k;
+    if (mode == SpreadOddEven) return (k % 2) == 0 ? a : b;
+    return a;
+}
+
+// Smooth 2D value noise in 0..1, which flicker shakes the brightness with.
 float AlpsHash(float2 p)
 {
     p = frac(p * float2(123.34, 456.21));
@@ -357,332 +501,6 @@ float AlpsNoise(float x, float y)
     float c = AlpsHash(i + float2(0, 1));
     float d = AlpsHash(i + float2(1, 1));
     return lerp(lerp(a, b, u.x), lerp(c, d, u.x), u.y);
-}
-
-float AlpsBeats(float time, float bpm, float clipStart)
-{
-    return (time - clipStart) * max(0.0, bpm) / 60.0;
-}
-
-float AlpsFixtureCycles(float beats, float beatsPerCycle, float delay, int k, float extraCycles)
-{
-    float cycles = beatsPerCycle > 0.0 ? beats / beatsPerCycle : 0.0;
-    return cycles - delay * k + extraCycles;
-}
-
-// AlpsPhaseCurve.Wave, <u> cycles after the wave starts, with the rise and the fall sharing
-// one ease.
-float AlpsWave(int riseEase, int fallEase, float rise, float holdHigh, float fall, float u)
-{
-    float riseEnd = clamp(rise, 0.0, WaveMaxCycles);
-    float highEnd = riseEnd + clamp(holdHigh, 0.0, WaveMaxCycles - riseEnd);
-    float fallEnd = highEnd + clamp(fall, 0.0, WaveMaxCycles - highEnd);
-    if (u >= riseEnd && u < highEnd) return 1.0;
-    if (u >= fallEnd) return 0.0;
-
-    bool rising = u < riseEnd;
-    float t = rising ? u / riseEnd : (u - highEnd) / (fallEnd - highEnd);
-    float eased = AlpsEase(rising ? riseEase : fallEase, t);
-    return rising ? eased : 1.0 - eased;
-}
-
-// PCG hash, AlpsPhaseCurve.Pcg. Integer maths, so the inspector's graphs roll the same dice.
-uint AlpsPcg(uint v)
-{
-    uint state = v * 747796405u + 2891336453u;
-    uint word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
-    return (word >> 22u) ^ word;
-}
-
-// True when the wave cycle <cycles> is in fires at order position <k>, AlpsPhaseCurve.Fires.
-bool AlpsFires(float chance, float cycles, int k, int seed)
-{
-    uint h = AlpsPcg(asuint((int)floor(cycles)) ^ AlpsPcg(asuint(k) ^ AlpsPcg(asuint(seed))));
-    return (h >> 8u) * (1.0 / 16777216.0) < chance;
-}
-
-// How many cycles one wave lasts, AlpsPhaseCurve.Span.
-float AlpsWaveSpan(float rise, float holdHigh, float fall)
-{
-    return clamp(max(0.0, rise) + max(0.0, holdHigh) + max(0.0, fall), 1.0, WaveMaxCycles);
-}
-
-// Phase from the phase block starting at data index <row>, and in <source> the cycle it
-// comes from, AlpsPhaseCurve.Phase. Every cycle that fires starts a wave that may run on
-// into the cycles after it, and where waves overlap the highest wins, the latest on a tie.
-// With no wave under way the phase rests at the bottom of the current cycle.
-//
-// An in / out phase, AlpsPhaseCurve.InOut, has no cycles. <beats> into a clip <lengthBeats>
-// long, it runs the in and the out as two waves through the same loop, so the eases are
-// compiled once, and takes the lower of the two, so a clip too short for both cuts them off
-// where they cross instead of shortening them. Its source is cycle 0.
-float AlpsPhaseAt(int row, float cycles, float beats, float lengthBeats, int k, int seed, out float source)
-{
-    int mode = AlpsReadInt(row + PhaseMode);
-    float current = floor(cycles);
-    source = current;
-    if (mode == PhaseRandom)
-    {
-        return saturate(AlpsNoise(cycles * 2.0, (k + 1) * 7.31 + seed * 0.137));
-    }
-
-    int riseEase = AlpsReadInt(row + PhaseEase);
-    int fallEase = AlpsReadInt(row + PhaseFallEase);
-    float rise = AlpsRead(row + PhaseRise);
-    float holdHigh = AlpsRead(row + PhaseHoldHigh);
-    float fall = AlpsRead(row + PhaseFall);
-    float chance = AlpsRead(row + PhaseFireChance);
-    float into = cycles - current;
-    bool inOut = mode == PhaseInOut;
-    float inPosition = 0.0;
-    float outPosition = 0.0;
-    int inOutMode = InOutBoth;
-
-    if (inOut)
-    {
-        // AlpsPhaseCurve.InOut: the in rises over its beats from the order position's start
-        // and the out falls over its beats to its end, the last position's end being the
-        // clip's. Each keeps its beats and its delay however long the clip is. The in reads
-        // as a rise then a high hold, the out as a high hold then a fall.
-        float lastDelay = AlpsRead(row + PhaseLastDelay);
-        float inBeats = max(0.0, AlpsRead(row + PhaseInBeats));
-        float outBeats = max(0.0, AlpsRead(row + PhaseOutBeats));
-        float waveStart = AlpsRead(row + PhaseDelay) * k - min(0.0, lastDelay);
-        float waveEnd = waveStart + lengthBeats - abs(lastDelay);
-        inPosition = min(1.5, inBeats > 0.0 ? (beats - waveStart) / inBeats : (beats >= waveStart ? 1.0 : -1.0));
-        outPosition = max(0.0, outBeats > 0.0 ? 2.0 - (waveEnd - beats) / outBeats : (beats < waveEnd ? 1.0 : 2.0));
-        inOutMode = AlpsReadInt(row + PhaseInOutMode);
-        source = 0.0;
-    }
-
-    float span = AlpsWaveSpan(rise, holdHigh, fall);
-    int reach = inOut ? 2 : (int)ceil(span);
-
-    // An in / out starts from the top and each of its two waves can only lower it.
-    float u = inOut ? 1.0 : 0.0;
-    bool found = false;
-    [loop]
-    for (int j = 0; j < reach; j++)
-    {
-        float start = current - j;
-        float position = into + j;
-        float waveRise = rise;
-        float waveHigh = holdHigh;
-        float waveFall = fall;
-        bool skip;
-        if (inOut)
-        {
-            // The end the mode leaves out stays at the top.
-            bool isIn = j == 0;
-            position = isIn ? inPosition : outPosition;
-            waveRise = isIn ? 1.0 : 0.0;
-            waveHigh = 1.0;
-            waveFall = isIn ? 0.0 : 1.0;
-            skip = isIn ? inOutMode == InOutOutOnly : inOutMode == InOutInOnly;
-        }
-        else
-        {
-            skip = position < 0.0 || position >= span || !AlpsFires(chance, start, k, seed);
-        }
-
-        if (skip) continue;
-
-        // Before the in and after the out the wave is at the bottom. The rest stays inside
-        // the two shares each in / out wave has.
-        bool outside = position < 0.0 || position >= 2.0;
-        float wave = AlpsWave(riseEase, fallEase, waveRise, waveHigh, waveFall, inOut ? clamp(position, 0.0, 1.999) : position);
-        if (inOut)
-        {
-            u = min(u, outside ? 0.0 : wave);
-        }
-        else if (!found || wave > u)
-        {
-            u = wave;
-            source = start;
-            found = true;
-        }
-    }
-
-    return AlpsRead(row + PhaseInverse) > 0.5 ? 1.0 - u : u;
-}
-
-float AlpsOutboundLeg(float rise, float holdHigh)
-{
-    float riseEnd = clamp(rise, 0.0, WaveMaxCycles);
-    return riseEnd + clamp(holdHigh, 0.0, WaveMaxCycles - riseEnd);
-}
-
-// --- Clip weight -------------------------------------------------------------------------
-
-float AlpsSampleCurve(int offset, float t)
-{
-    float x = saturate(t) * (CurveSamples - 1);
-    int i = min(CurveSamples - 2, (int)floor(x));
-    return lerp(AlpsRead(offset + i), AlpsRead(offset + i + 1), x - i);
-}
-
-// The mix in part of a clip's Timeline weight, 1 once the mix in is over.
-float AlpsClipMixIn(int row, float time)
-{
-    float start = AlpsRead(row + ClipStart);
-    float mixIn = AlpsRead(row + ClipMixInDuration);
-    return mixIn > 0.0 && time < start + mixIn ? saturate(AlpsSampleCurve(row + ClipMixInCurve, (time - start) / mixIn)) : 1.0;
-}
-
-// Timeline style weight from the sampled mix in and mix out curves, 0 outside the clip.
-float AlpsClipWeight(int row, float time)
-{
-    float start = AlpsRead(row + ClipStart);
-    float end = AlpsRead(row + ClipEnd);
-    if (time < start || time > end) return 0.0;
-
-    float weight = AlpsClipMixIn(row, time);
-
-    float mixOut = AlpsRead(row + ClipMixOutDuration);
-    if (mixOut > 0.0 && time > end - mixOut)
-    {
-        weight *= AlpsSampleCurve(row + ClipMixOutCurve, (time - (end - mixOut)) / mixOut);
-    }
-
-    return saturate(weight);
-}
-
-// A brightness effect's fade in and fade out over the clip at data index <row>, counted in
-// beats at the clip's tempo.
-float AlpsBrightnessFade(int row, float time, float fadeIn, float fadeOut)
-{
-    float bpm = AlpsRead(row + ClipBpm);
-    float scale = 1.0;
-    if (fadeIn > 0.0) scale = min(scale, AlpsBeats(time, bpm, AlpsRead(row + ClipStart)) / fadeIn);
-    if (fadeOut > 0.0) scale = min(scale, AlpsBeats(AlpsRead(row + ClipEnd), bpm, time) / fadeOut);
-    return saturate(scale);
-}
-
-// --- Values ------------------------------------------------------------------------------
-
-// What one clip evaluation needs about the clip and the fixture, worked out once.
-struct AlpsClipContext
-{
-    int row;
-    int seed;
-    float beats;
-    float lengthBeats;
-    int k;
-    float sharedCycles;
-    float sharedSource;
-    float sharedPhase;
-};
-
-// One value an effect reads: the parameter at data index <paramRow> run late by <extra>
-// cycles, spread and range included. Also gives the cycles, the cycle the phase comes from
-// and the phase it followed, which palettes and blackout read. A <paramRow> below 0 reads
-// only the clip's shared phase.
-//
-// A value follows its own phase if it has one, otherwise the clip's shared phase, which is
-// already worked out unless the value runs late. Per cycle timing steps on the cycle the
-// phase comes from, so a wave running on past its cycle keeps the value it started with.
-float AlpsResolve(AlpsClipContext c, int paramRow, float extra, out float cycles, out float source, out float phase)
-{
-    bool own = paramRow >= 0 && AlpsRead(paramRow + ParamUseOwnPhase) > 0.5;
-    int phaseRow = own ? paramRow + ParamOwnPhase : c.row + ClipPhase;
-    cycles = own
-        ? AlpsFixtureCycles(c.beats, AlpsRead(phaseRow + PhaseBeatsPerCycle), AlpsRead(phaseRow + PhaseDelay), c.k, extra)
-        : c.sharedCycles + extra;
-
-    [branch]
-    if (own || extra != 0.0)
-    {
-        phase = AlpsPhaseAt(phaseRow, cycles, c.beats, c.lengthBeats, c.k, c.seed, source);
-    }
-    else
-    {
-        source = c.sharedSource;
-        phase = c.sharedPhase;
-    }
-
-    if (paramRow < 0) return phase;
-
-    float value;
-    float step;
-    if (AlpsRead(paramRow + ParamIsRange) > 0.5)
-    {
-        if (AlpsReadInt(paramRow + ParamTiming) == TimingPerCycle)
-        {
-            bool atMin = ((int)source & 1) == 0;
-            value = AlpsRead(paramRow + (atMin ? ParamRangeMin : ParamRangeMax));
-            step = AlpsRead(paramRow + (atMin ? ParamSpreadMin : ParamSpreadMax));
-        }
-        else
-        {
-            float rangeMin = AlpsRead(paramRow + ParamRangeMin);
-            float spreadMin = AlpsRead(paramRow + ParamSpreadMin);
-            value = rangeMin + (AlpsRead(paramRow + ParamRangeMax) - rangeMin) * phase;
-            step = spreadMin + (AlpsRead(paramRow + ParamSpreadMax) - spreadMin) * phase;
-        }
-    }
-    else
-    {
-        value = AlpsRead(paramRow + ParamValue);
-        step = AlpsRead(paramRow + ParamSpread);
-    }
-
-    return AlpsRead(paramRow + ParamHasSpread) > 0.5 ? value + step * c.k : value;
-}
-
-// Palette entry and the local 0..1 position inside it. Per cycle palettes step on <source>,
-// the cycle the phase comes from.
-int AlpsPaletteStop(int paramRow, int count, float source, float phase, out float local)
-{
-    if (count <= 1)
-    {
-        local = phase;
-        return 0;
-    }
-
-    if (AlpsReadInt(paramRow + ParamTiming) == TimingPerCycle)
-    {
-        local = phase;
-        int index = (int)source % count;
-        return index < 0 ? index + count : index;
-    }
-
-    float scaled = saturate(phase) * count;
-    int stop = min(count - 1, (int)floor(scaled));
-    local = saturate(scaled - stop);
-    return stop;
-}
-
-// Brightness multiplier for blackout on return, AlpsPhaseCurve.IsReturnLeg: lit while a
-// wave of the phase at <phaseRow> is on its outbound leg, faded at both ends of it, and
-// dark otherwise. Waves running on past their cycle overlap, and the brightest of their
-// fades wins. A cycle that does not fire has no outbound leg.
-float AlpsBlackoutScale(AlpsClipContext c, int phaseRow, float cycles, float fadeIn, float fadeOut)
-{
-    float rise = AlpsRead(phaseRow + PhaseRise);
-    float holdHigh = AlpsRead(phaseRow + PhaseHoldHigh);
-    float span = AlpsWaveSpan(rise, holdHigh, AlpsRead(phaseRow + PhaseFall));
-    float outbound = AlpsOutboundLeg(rise, holdHigh);
-    if (AlpsReadInt(phaseRow + PhaseMode) != PhaseWave || outbound >= span) return 1.0;
-
-    float chance = AlpsRead(phaseRow + PhaseFireChance);
-    float current = floor(cycles);
-    int reach = (int)ceil(span);
-    float scale = 0.0;
-    [loop]
-    for (int j = 0; j < reach; j++)
-    {
-        float start = current - j;
-        float position = cycles - start;
-        if (position >= outbound || !AlpsFires(chance, start, c.k, c.seed)) continue;
-
-        float u = position / max(0.001, outbound);
-        float lit = 1.0;
-        if (fadeIn > 0.0) lit = min(lit, u / fadeIn);
-        if (fadeOut > 0.0) lit = min(lit, (1.0 - u) / fadeOut);
-        scale = max(scale, saturate(lit));
-    }
-
-    return scale;
 }
 
 // Pan and tilt of a beam on a ring around a center direction, <turn> radians round. The
@@ -712,7 +530,7 @@ float2 AlpsCircle(float centerTilt, float centerPan, float radius, float aspect,
     // acos folds tilt into [0, 180] and flips pan by 180 for a center below the horizon,
     // so a negative center tilt would read as its mirror on the opposite pan. Keep the
     // branch whose pan stays nearest the center's, which lets tilt go negative around the
-    // center the user set, as the angle move's own tilt does. cos is negative exactly when
+    // center the user set, as the fixed move's own tilt does. cos is negative exactly when
     // the raw pan sits more than a quarter turn from the center's.
     float pan = atan2(-dir.x, -dir.z);
     float tilt = acos(clamp(-dir.y, -1.0, 1.0));
@@ -725,319 +543,846 @@ float2 AlpsCircle(float centerTilt, float centerPan, float radius, float aspect,
     return float2(degrees(pan), degrees(tilt));
 }
 
-// --- One clip, one fixture ---------------------------------------------------------------
+// --- Time to beat ------------------------------------------------------------------------
 
-// A fixture frame and which of its channels a clip drove. <returnMask> is the move's
-// blackout on return, which darkens the composed brightness rather than a channel of its
-// own, so it travels beside the channels and covers the layers below with the pose.
-struct AlpsFrame
+// The beat at <seconds> of sequence time: the last tempo row that starts at or before the
+// time sets the tempo, and a time before the first runs at the first's.
+float AlpsBeatAt(AlpsShow show, float seconds)
 {
-    float value[FrameStride];
-    bool written[FrameStride];
-    float returnMask;
-};
-
-// A frame no clip has written yet.
-AlpsFrame AlpsEmptyFrame()
-{
-    AlpsFrame frame;
-    [unroll]
-    for (int f = 0; f < FrameStride; f++)
+    int row = show.tempo;
+    [loop]
+    for (int i = 1; i < show.tempoCount; i++)
     {
-        frame.value[f] = 0.0;
-        frame.written[f] = false;
+        int r = show.tempo + i * TempoStride;
+        if (AlpsRead(r + TempoSeconds) > seconds) break;
+        row = r;
     }
 
-    frame.returnMask = 1.0;
-    return frame;
+    return AlpsRead(row + TempoBeat) + (seconds - AlpsRead(row + TempoSeconds)) * AlpsRead(row + TempoBeatsPerSecond);
 }
 
-void AlpsWrite(inout AlpsFrame frame, int channel, float value)
+// --- Pieces ------------------------------------------------------------------------------
+
+// The beats a note's pieces are counted in: a note that does not repeat in beats, a repeating
+// one from the first hit of order position k (its first hit plus k lags), so that late in a long
+// show its hits, where each starts and ends and how far into one a time is are small numbers.
+// AlpsPiece and the time AlpsEvalPiece works at are in these beats.
+float AlpsFrameOf(AlpsShow show, int note, float tb, int k)
 {
-    frame.value[channel] = value;
-    frame.written[channel] = true;
+    int r = AlpsNoteRow(show, note);
+    if (!(AlpsRead(r + NoteRepeat) > 0.0)) return tb;
+    return (tb - AlpsRead(r + NoteFirstHit)) - AlpsRead(r + NoteLag) * k;
 }
 
-// Evaluates clip <clip> for the fixture at position <fixtureIndex> of the clip's group.
-void AlpsEvaluateClip(int clip, int fixtureIndex, float time, inout AlpsFrame frame, AlpsShow show)
+// The piece of a repeating note under way at T for order position k, or with <before> the
+// piece just before the note's end (T is not read then), and in <j> its hit.
+int AlpsPieceAt(AlpsShow show, int note, float T, int k, bool ext, bool before, out int j)
 {
-    AlpsClipContext c;
-    c.row = show.clips + clip * ClipStride;
-    int phaseRow = c.row + ClipPhase;
-    c.seed = AlpsReadInt(c.row + ClipSeed);
-    float clipIn = AlpsRead(c.row + ClipIn);
-    float bpm = AlpsRead(c.row + ClipBpm);
-    float clipStart = AlpsRead(c.row + ClipStart);
-    c.beats = AlpsBeats(time + clipIn, bpm, clipStart);
-    c.lengthBeats = AlpsBeats(AlpsRead(c.row + ClipEnd) + clipIn, bpm, clipStart);
-    int positionRow = show.positions + AlpsReadInt(c.row + ClipPositionStart) + fixtureIndex * 2;
-    c.k = AlpsReadInt(positionRow);
-    bool mirrored = AlpsRead(positionRow + 1) > 0.5;
-    // Odd and even count order positions from 1, so a symmetric order splits both halves alike.
-    bool isOdd = c.k % 2 == 0;
-    c.sharedCycles = AlpsFixtureCycles(c.beats, AlpsRead(phaseRow + PhaseBeatsPerCycle), AlpsRead(phaseRow + PhaseDelay), c.k, 0.0);
-    c.sharedPhase = AlpsPhaseAt(phaseRow, c.sharedCycles, c.beats, c.lengthBeats, c.k, c.seed, c.sharedSource);
+    int r = AlpsNoteRow(show, note);
+    j = 0;
+    if (AlpsReadInt(r + NoteKind) == KindBrightness) return ALPS_PART_PATTERN;
 
-    int effectStart = AlpsReadInt(c.row + ClipEffectStart);
-    int effectEnd = effectStart + AlpsReadInt(c.row + ClipEffectCount);
-    [loop]
-    for (int e = effectStart; e < effectEnd; e++)
+    float R = AlpsRead(r + NoteRepeat);
+    float last = AlpsFrameOf(show, note, AlpsRead(r + NoteEnd), k);
+    float u = before ? last - 2.0 * ALPS_EPS : AlpsFrameOf(show, note, T, k);
+    int hit = (int)floor((u + ALPS_EPS) / R);
+    if (AlpsRead(r + NoteSource) > 0.5 && hit < 0) hit = 0;
+    float cs = hit * R;
+    float hitEnd = min(cs + AlpsRead(r + NoteHit), ext ? ALPS_INFINITY : last);
+    j = hit;
+    return u - hitEnd < -ALPS_EPS && hitEnd - AlpsFrameOf(show, note, AlpsRead(r + NoteStart), k) > ALPS_EPS ? ALPS_PART_HIT : ALPS_PART_REST;
+}
+
+// Where a piece starts, ends and would end uncut (in the note's beats, AlpsFrameOf), its fades,
+// whether a copy rises from the note's other value (inner) and its number on the lane.
+struct AlpsPiece
+{
+    float start;
+    float end;
+    float naturalEnd;
+    float fadeIn;
+    float fadeOut;
+    bool inner;
+    int ord;
+};
+
+AlpsPiece AlpsPieceBounds(AlpsShow show, int note, int part, int j, bool ext, int k)
+{
+    int r = AlpsNoteRow(show, note);
+    float start = AlpsFrameOf(show, note, AlpsRead(r + NoteStart), k);
+    float end = AlpsFrameOf(show, note, AlpsRead(r + NoteEnd), k);
+    AlpsPiece p;
+    p.fadeIn = AlpsRead(r + NoteFadeIn);
+    p.fadeOut = AlpsRead(r + NoteFadeOut);
+    p.inner = false;
+    p.ord = AlpsReadInt(r + NoteOrd);
+    p.start = start;
+    p.end = end;
+    p.naturalEnd = end;
+    if (part == ALPS_PART_WHOLE) return p;
+
+    float endCap = ext ? ALPS_INFINITY : end;
+    if (part == ALPS_PART_PATTERN)
     {
-        int effectRow = show.effects + e * EffectStride;
-        int parity = AlpsReadInt(effectRow + EffectParity);
-        if ((parity == ParityOdd && !isOdd) || (parity == ParityEven && isOdd)) continue;
+        p.end = endCap;
+        p.naturalEnd = endCap;
+        return p;
+    }
 
-        int kind = AlpsReadInt(effectRow + EffectKind);
-        int paramRow = show.parameters + AlpsReadInt(effectRow + EffectParamStart) * ParamStride;
-        int mode = AlpsReadInt(effectRow + EffectScalarA);
-        int paletteCount = AlpsReadInt(effectRow + EffectPaletteCount);
+    float R = AlpsRead(r + NoteRepeat);
+    float hit = AlpsRead(r + NoteHit);
+    bool src = AlpsRead(r + NoteSource) > 0.5;
+    float cs = j * R;
+    float hitEnd = min(cs + hit, endCap);
+    p.ord += j;
+    if (part == ALPS_PART_HIT)
+    {
+        p.start = cs;
+        p.end = hitEnd;
+        p.naturalEnd = cs + hit;
+        p.inner = hit <= R + ALPS_EPS && !(src && j <= 0);
+        return p;
+    }
 
-        // The effect's phase offset runs every value on it late by that share of a cycle.
-        float late = -AlpsRead(effectRow + EffectPhaseOffset);
+    p.start = max(hitEnd, start);
+    p.end = min(cs + R, endCap);
+    p.naturalEnd = p.end;
+    p.fadeIn = 0.0;
+    p.fadeOut = 0.0;
+    return p;
+}
 
-        // Which values the effect reads, worked out below in one loop.
-        int slots = 0;
-        int slotParam[ALPS_MAX_SLOTS];
-        float slotExtra[ALPS_MAX_SLOTS];
-        [unroll]
-        for (int s = 0; s < ALPS_MAX_SLOTS; s++)
+// Whether order position k has reached a repeating note by tb: until its first hit starts it
+// shows what was before the note.
+bool AlpsReached(AlpsShow show, int note, float tb, int k)
+{
+    int r = AlpsNoteRow(show, note);
+    return AlpsRead(r + NoteSource) < 0.5 || AlpsFrameOf(show, note, tb, k) >= -ALPS_EPS;
+}
+
+// A swing and a sway have two values: they rise to the first by the fade in and fall back to
+// the second by the fade out.
+bool AlpsIsTwo(int kind, int motion)
+{
+    return (kind == KindMove && motion == MoveSwing) || (kind == KindCone && motion == ConeSway);
+}
+
+// A piece's weight while it fades in from what was before, or -1 while a fixture has not
+// reached a note that does not repeat (its lag holds it back). A copy rising from its note's
+// other value takes all its weight at once, as its value rises; a rest shows at once, and so
+// does repeating brightness, but for its first hit's way in.
+float AlpsFadeWeight(AlpsShow show, int kind, int motion, int note, int part, int j, bool ext, int k, float tb)
+{
+    if (part == ALPS_PART_REST) return 1.0;
+
+    int r = AlpsNoteRow(show, note);
+    int shape = AlpsReadInt(r + NoteShape);
+    float t = AlpsFrameOf(show, note, tb, k);
+    AlpsPiece p = AlpsPieceBounds(show, note, part, j, ext, k);
+    float x;
+    if (part == ALPS_PART_PATTERN)
+    {
+        if (AlpsRead(r + NoteSource) < 0.5 || !(p.fadeIn > 0.0)) return 1.0;
+        x = t / p.fadeIn;
+    }
+    else if (part == ALPS_PART_HIT)
+    {
+        if (p.inner && AlpsIsTwo(kind, motion)) return 1.0;
+        if (!(p.fadeIn > 0.0)) return 1.0;
+        x = (t - p.start) / p.fadeIn;
+    }
+    else
+    {
+        float u = t - p.start;
+        if (u < -ALPS_EPS) return -1.0;
+        if (!(p.fadeIn > 0.0)) return 1.0;
+        x = u / p.fadeIn;
+    }
+
+    return AlpsEaseIn(shape, saturate(x));
+}
+
+// How far a piece of a value with two values is toward its own one, 0 to 1.
+float AlpsTwoAt(float tb, int shape, AlpsPiece p)
+{
+    if (tb - p.naturalEnd >= -ALPS_EPS) return 0.0;
+    float rise = p.inner && p.fadeIn > 0.0 ? AlpsEaseIn(shape, saturate((tb - p.start) / max(p.fadeIn, 1e-30))) : 1.0;
+    float fall = p.fadeOut > 0.0 ? AlpsEaseBack(shape, saturate((p.naturalEnd - tb) / max(p.fadeOut, 1e-30))) : 1.0;
+    return rise * fall;
+}
+
+// Dark on the way back: lit from a piece's start until its fade out, with fades of its own.
+float AlpsReturnMask(float tb, float fadeIn, float fadeOut, AlpsPiece p)
+{
+    float leg = p.naturalEnd - p.fadeOut - p.start;
+    float u = tb - p.start;
+    if (leg <= ALPS_EPS || u < -ALPS_EPS || u >= leg - ALPS_EPS) return 0.0;
+    float lit = 1.0;
+    if (fadeIn > 0.0) lit = min(lit, u / fadeIn);
+    if (fadeOut > 0.0) lit = min(lit, (leg - u) / fadeOut);
+    return lit;
+}
+
+// Whether the piece numbered idx on its lane lights order position k. A chase lights count of
+// the positions, starting with the first count, and moves on by one every so many pieces;
+// going back and forth, it turns where its last one reaches the last position. A random light
+// picks count of them anew each piece, or with a count of 0 lights each one or not by chance.
+bool AlpsLights(int effect, int motion, int idx, int k, int np)
+{
+    if (motion == BrightnessChase)
+    {
+        int count = AlpsReadInt(effect + BrightnessChaseCount);
+        int every = max(1, AlpsReadInt(effect + BrightnessChaseEvery));
+        int step = AlpsFloorDiv(idx, every);
+        if (AlpsRead(effect + BrightnessChaseBounce) > 0.5 && np > count)
         {
-            slotParam[s] = paramRow;
-            slotExtra[s] = late;
+            int last = np - count;
+            int q = AlpsImod(step, 2 * last);
+            int a = q <= last ? q : 2 * last - q;
+            return k >= a && k < a + count;
         }
 
-        if (kind == KindMove && mode == MoveCircle)
-        {
-            // The turn follows the shared phase, then center tilt, center pan and radius.
-            slots = 4;
-            slotParam[0] = -1;
-            slotParam[1] = paramRow + 2 * ParamStride;
-            slotParam[2] = paramRow + 3 * ParamStride;
-            slotParam[3] = paramRow + 4 * ParamStride;
-        }
-        else if (kind == KindMove && mode != MoveTrackUser)
-        {
-            // Tilt, then pan, which a phase offset in degrees may run ahead of tilt.
-            int panRow = paramRow + ParamStride;
-            bool bothRanged = AlpsRead(paramRow + ParamIsRange) > 0.5 && AlpsRead(panRow + ParamIsRange) > 0.5;
-            slots = 2;
-            slotParam[1] = panRow;
-            slotExtra[1] = late + (bothRanged ? AlpsRead(effectRow + EffectScalarB) / 360.0 : 0.0);
-        }
-        else if (kind == KindCone)
-        {
-            slots = 2;
-            slotParam[1] = paramRow + ParamStride;
-        }
-        else if (kind == KindLaser)
-        {
-            // Flatness, then the beams and how thick they are.
-            slots = 3;
-            slotParam[1] = paramRow + ParamStride;
-            slotParam[2] = paramRow + 2 * ParamStride;
-        }
-        else if (kind == KindBrightness || ((kind == KindColor || kind == KindGobo) && paletteCount > 0))
-        {
-            slots = 1;
-        }
+        return AlpsImod(k - step, max(1, np)) < count;
+    }
 
-        float value[ALPS_MAX_SLOTS];
-        float cycles[ALPS_MAX_SLOTS];
-        float source[ALPS_MAX_SLOTS];
-        float phase[ALPS_MAX_SLOTS];
-        [unroll]
-        for (int z = 0; z < ALPS_MAX_SLOTS; z++)
-        {
-            value[z] = 0.0;
-            cycles[z] = 0.0;
-            source[z] = 0.0;
-            phase[z] = 0.0;
-        }
+    if (motion == BrightnessRandom)
+    {
+        int count = AlpsReadInt(effect + BrightnessRandomCount);
+        int seed = AlpsReadInt(effect + EffectSeed);
+        if (count > 0) return AlpsRankPicks(seed * 7919 + idx * 131 + 17, np, k, count);
+        return AlpsHashU(k, idx, seed * 7919 + 23) < 2147483648u;
+    }
 
-        [loop]
-        for (int v = 0; v < slots; v++)
-        {
-            float slotCycles;
-            float slotSource;
-            float slotPhase;
-            float resolved = AlpsResolve(c, slotParam[v], slotExtra[v], slotCycles, slotSource, slotPhase);
-            value[v] = resolved;
-            cycles[v] = slotCycles;
-            source[v] = slotSource;
-            phase[v] = slotPhase;
-        }
+    return true;
+}
 
-        // Blackout on return, worked out here once for either kind so it compiles once. A
-        // move follows the phase of what turns the head: the circle's shared phase, tilt
-        // while tilt sweeps, else pan. A brightness effect follows its own value.
-        float blackout = 1.0;
-        if (AlpsRead(effectRow + EffectBlackout) > 0.5 && !(kind == KindMove && mode == MoveTrackUser))
-        {
-            bool usesPan = kind == KindMove && mode != MoveCircle
-                && AlpsRead(paramRow + ParamIsRange) < 0.5 && AlpsRead(paramRow + ParamStride + ParamIsRange) > 0.5;
-            int blackoutParam = kind == KindMove && mode == MoveCircle ? -1 : (usesPan ? paramRow + ParamStride : paramRow);
-            bool own = blackoutParam >= 0 && AlpsRead(blackoutParam + ParamUseOwnPhase) > 0.5;
-            int blackoutPhase = own ? blackoutParam + ParamOwnPhase : c.row + ClipPhase;
-            blackout = AlpsBlackoutScale(c, blackoutPhase, usesPan ? cycles[1] : cycles[0],
-                AlpsRead(effectRow + EffectBlackoutFadeIn), AlpsRead(effectRow + EffectBlackoutFadeOut));
-        }
+// --- One piece of one note for one fixture ---------------------------------------------
 
-        if (kind == KindMove)
+// Evaluates one piece at tb, or with <atEnd> as the piece ends (tb is not read then), for the
+// fixture at <member> of the note's target into <pv>, and says whether the piece gives a value
+// (an empty palette gives none). What a piece gives, by
+// kind: move pan, tilt, blackout mask, track effect; brightness level (0..2); colour r, g, b;
+// cone width; flicker the brightness scale and its strength; gobo entry and rotation; laser
+// flatness, beams, thickness, spin. <under> is what lies under the lane, which a head tracking
+// a user keeps.
+bool AlpsEvalPiece(AlpsShow show, int kind, int note, int part, int j, bool ext, float tb, bool atEnd, int member, float seconds, float4 under, out float4 pv)
+{
+    int r = AlpsNoteRow(show, note);
+    int e = AlpsEffectRow(show, note);
+    int motion = AlpsReadInt(e + EffectMotion);
+    int seed = AlpsReadInt(e + EffectSeed);
+    int k = AlpsPositionK(show, note, member);
+    bool mirrored = AlpsPositionMirrored(show, note, member);
+    int np = AlpsReadInt(r + NotePositionCount);
+    int shape = AlpsReadInt(r + NoteShape);
+    bool pat = AlpsRead(r + NoteRepeat) > 0.0;
+    bool two = AlpsIsTwo(kind, motion);
+    pv = 0;
+
+    // The rest after a hit: a value with two values rests on its other one; move, colour and
+    // cone hold the hit's last value, so the note still covers the tracks above it.
+    float at = AlpsFrameOf(show, note, tb, k);
+    bool holds = false;
+    if (part == ALPS_PART_REST && !two && (kind == KindMove || kind == KindColor || kind == KindCone))
+    {
+        float cs = j * AlpsRead(r + NoteRepeat);
+        at = min(cs + AlpsRead(r + NoteHit), ext ? ALPS_INFINITY : AlpsFrameOf(show, note, AlpsRead(r + NoteEnd), k));
+        part = ALPS_PART_HIT;
+        holds = true;
+    }
+
+    AlpsPiece p = AlpsPieceBounds(show, note, part, j, ext, k);
+    if (atEnd && !holds) at = p.end;
+
+    // How far a gobo or a laser has turned: beats since the note's rhythm started, the lag included.
+    float turnBeats = pat ? at + (AlpsRead(r + NoteFirstHit) - AlpsRead(r + NoteOrigin)) : at - AlpsRead(r + NoteOrigin);
+
+    if (kind == KindMove && motion == MoveTrack)
+    {
+        // Tracking a user: the frames pass aims the head while the user is there, so the pose
+        // here is what lies under the lane. The note says which effect tracks, and it is not
+        // coming back from anything.
+        pv = float4(under.x, under.y, 1.0, AlpsReadInt(r + NoteEffect) + 1);
+        return true;
+    }
+
+    if (kind == KindMove)
+    {
+        float basePan = AlpsSpreadValue(e + MovePan, k);
+        float baseTilt = AlpsSpreadValue(e + MoveTilt, k);
+        float pan = basePan;
+        float tilt = baseTilt;
+        float mask = 1.0;
+        if (motion == MoveSwing)
         {
-            if (mode == MoveTrackUser)
+            // How far this position swings to either side, negative to swing the other way first.
+            float swingPan = AlpsSpreadValue(e + MoveSwingPan, k);
+            float swingTilt = AlpsSpreadValue(e + MoveSwingTilt, k);
+            bool blackout = AlpsRead(e + MoveBlackout) > 0.5;
+            if (part == ALPS_PART_REST)
             {
-                // The frames pass aims the head at the user, and the order does not apply.
-                AlpsWrite(frame, FrameTrackEffect, e + 1);
-                continue;
-            }
-
-            // An angle move above a tracking move takes the head back from the user.
-            AlpsWrite(frame, FrameTrackEffect, 0.0);
-            float2 panTilt = mode == MoveCircle
-                ? AlpsCircle(radians(value[1]), radians(value[2]), value[3], AlpsRead(effectRow + EffectScalarE), value[0] * 2.0 * ALPS_PI)
-                : float2(value[1], value[0]);
-            AlpsWrite(frame, FrameTilt, panTilt.y);
-            AlpsWrite(frame, FramePan, mirrored ? -panTilt.x : panTilt.x);
-            frame.returnMask = blackout;
-        }
-        else if (kind == KindCone)
-        {
-            AlpsWrite(frame, FrameConeWidth, value[0]);
-            AlpsWrite(frame, FrameConeLength, value[1]);
-        }
-        else if (kind == KindBrightness)
-        {
-            // A blackout carried over on brightness is dark on the return leg and still
-            // covers lower layers.
-            float brightness = value[0] * blackout;
-
-            // The fade scales the value alone, so the clip still covers the layers below.
-            brightness *= AlpsBrightnessFade(c.row, time, AlpsRead(effectRow + EffectScalarD), AlpsRead(effectRow + EffectScalarE));
-            AlpsWrite(frame, FrameBrightness, brightness);
-        }
-        else if (kind == KindColor)
-        {
-            if (paletteCount <= 0) continue;
-
-            float t;
-            int colorRow = show.colors + (AlpsReadInt(effectRow + EffectPaletteStart) + AlpsPaletteStop(paramRow, paletteCount, source[0], phase[0], t)) * ColorStride;
-            float3 rgb;
-            if (AlpsRead(colorRow + ColorIsGradient) > 0.5)
-            {
-                float x = saturate(t) * (CurveSamples - 1);
-                int i = min(CurveSamples - 2, (int)floor(x));
-                int a = colorRow + ColorGradient + i * 3;
-                rgb = lerp(float3(AlpsRead(a), AlpsRead(a + 1), AlpsRead(a + 2)), float3(AlpsRead(a + 3), AlpsRead(a + 4), AlpsRead(a + 5)), x - i);
+                pan = basePan - swingPan;
+                tilt = baseTilt - swingTilt;
+                mask = blackout ? 0.0 : 1.0;
             }
             else
             {
-                rgb = float3(AlpsRead(colorRow + ColorSolid), AlpsRead(colorRow + ColorSolid + 1), AlpsRead(colorRow + ColorSolid + 2));
+                float w = 2.0 * AlpsTwoAt(at, shape, p) - 1.0;
+                pan = basePan + swingPan * w;
+                tilt = baseTilt + swingTilt * w;
+                if (blackout) mask = AlpsReturnMask(at, AlpsRead(e + MoveBlackoutFadeIn), AlpsRead(e + MoveBlackoutFadeOut), p);
+            }
+        }
+        else if (motion == MoveCircle)
+        {
+            float turn = 2.0 * ALPS_PI * AlpsRead(e + MoveCircleDirection) * (at - p.start) / max(ALPS_EPS, p.naturalEnd - p.start);
+            float2 ring = AlpsCircle(radians(baseTilt), radians(basePan), AlpsRead(e + MoveCircleRadius), AlpsRead(e + MoveCircleAspect), turn);
+            pan = ring.x;
+            tilt = ring.y;
+        }
+        else if (motion == MoveRandom)
+        {
+            pan = basePan + AlpsRead(e + MoveRandomPan) * (AlpsHash01(k, p.ord, seed * 13 + 1) * 2.0 - 1.0);
+            tilt = baseTilt + AlpsRead(e + MoveRandomTilt) * (AlpsHash01(k, p.ord, seed * 13 + 2) * 2.0 - 1.0);
+        }
+
+        pv = float4(mirrored ? -pan : pan, tilt, holds ? 1.0 : mask, 0.0);
+        return true;
+    }
+
+    if (kind == KindBrightness)
+    {
+        float level = clamp(AlpsSpreadValue(e + BrightnessLevel, k) / 100.0, 0.0, 2.0);
+        float back = AlpsRead(r + NoteHasReturn) > 0.5 ? clamp(AlpsSpreadValue(e + BrightnessReturnLevel, k) / 100.0, 0.0, 2.0) : 0.0;
+
+        // A repeating note is its pattern: the brightest of the hits under way that light the
+        // fixture, over the level it rests at. A copy rises from that level; the first hit is
+        // taken at full here and comes in from what was before by its weight. A note that does
+        // not repeat is the one hit of the same loop, so the light is decided at one place.
+        // A pattern is counted in the note's beats (AlpsFrameOf), as its pieces are.
+        bool pattern = part == ALPS_PART_PATTERN;
+        float R = AlpsRead(r + NoteRepeat);
+        float hit = AlpsRead(r + NoteHit);
+        bool src = AlpsRead(r + NoteSource) > 0.5;
+        float last = AlpsFrameOf(show, note, AlpsRead(r + NoteEnd), k);
+        int ord = AlpsReadInt(r + NoteOrd);
+        int j1 = 0;
+        int hits = 1;
+        if (pattern)
+        {
+            j1 = (int)floor((at + ALPS_EPS) / R);
+            hits = ALPS_HIT_MAX + 2;
+        }
+
+        float lit = 0.0;
+        bool lights = false;
+        [loop]
+        for (int n = 0; n < hits; n++)
+        {
+            int jj = j1 - n;
+            float cs = jj * R;
+            float rise = 1.0;
+            float fall = 1.0;
+            int idx = p.ord;
+            if (pattern)
+            {
+                if (src && jj < 0) break;
+                if ((cs - at) + hit <= ALPS_EPS) break;
+                if (!ext && cs - last >= -ALPS_EPS) continue;
+                idx = ord + jj;
+                if (p.fadeIn > 0.0 && !(src && jj == 0)) rise = AlpsEaseIn(shape, saturate((at - cs) / p.fadeIn));
+                if (p.fadeOut > 0.0) fall = AlpsEaseBack(shape, saturate((cs + hit - at) / p.fadeOut));
+            }
+            else if (p.fadeOut > 0.0)
+            {
+                fall = AlpsEaseBack(shape, saturate((p.naturalEnd - at) / p.fadeOut));
             }
 
-            AlpsWrite(frame, FrameRed, rgb.r);
-            AlpsWrite(frame, FrameGreen, rgb.g);
-            AlpsWrite(frame, FrameBlue, rgb.b);
+            if (!AlpsLights(e, motion, idx, k, np)) continue;
+            lights = true;
+            lit = max(lit, rise * fall);
+            if (lit >= 1.0) break;
         }
-        else if (kind == KindFlicker)
+
+        if (pattern)
         {
-            float speed = AlpsRead(effectRow + EffectScalarA);
-            float strength = saturate(AlpsRead(effectRow + EffectScalarB));
-            float stagger = AlpsRead(effectRow + EffectScalarC);
-            float noise = saturate(AlpsNoise(time * speed + fixtureIndex * stagger, 3.7 + c.seed * 0.071));
-            AlpsWrite(frame, FrameBrightnessScale, 1.0 - strength * noise);
+            pv.x = lit <= 0.0 ? back : lerp(back, level, lit);
         }
-        else if (kind == KindGobo)
+        else
         {
-            float beatsPerTurn = AlpsRead(effectRow + EffectScalarA);
-            float turn = beatsPerTurn > 0.0 ? c.beats / beatsPerTurn : 0.0;
-            float angle = 360.0 * turn + fixtureIndex * AlpsRead(effectRow + EffectScalarB);
-            AlpsWrite(frame, FrameGoboRotation, angle - floor(angle / 360.0) * 360.0);
-
-            if (paletteCount <= 0) continue;
-
-            float local;
-            int stop = AlpsPaletteStop(paramRow, paletteCount, source[0], phase[0], local);
-            AlpsWrite(frame, FrameGobo, AlpsRead(show.gobos + AlpsReadInt(effectRow + EffectPaletteStart) + stop));
+            pv.x = lights ? lerp(back, level, lit) : 0.0;
         }
-        else if (kind == KindLaser)
-        {
-            AlpsWrite(frame, FrameLaserFlatness, value[0]);
-            AlpsWrite(frame, FrameLaserBeams, value[1]);
-            AlpsWrite(frame, FrameLaserThickness, value[2]);
 
-            // The beams go round the cone the other way on the mirrored half of a symmetric
-            // order, as the pan turns the other way there.
-            float beamBeatsPerTurn = AlpsRead(effectRow + EffectScalarA);
-            float beamTurn = beamBeatsPerTurn > 0.0 ? c.beats / beamBeatsPerTurn : 0.0;
-            float beamAngle = 360.0 * (mirrored ? -beamTurn : beamTurn);
-            AlpsWrite(frame, FrameLaserSpin, beamAngle - floor(beamAngle / 360.0) * 360.0);
+        return true;
+    }
+
+    if (kind == KindColor)
+    {
+        // The next colour every note or hit when it flows, moved on by the offset times the order
+        // position; a fractional offset mixes the entry with the one after it by its fraction. A
+        // random pick ignores the offset. A gradient is walked once over the hit, and two
+        // gradients mixed are each taken at the same point of the hit.
+        int count = AlpsReadInt(e + EffectPaletteCount);
+        if (count <= 0) return false;
+        int index;
+        float mix = 0.0;
+        if (motion == ColorRandom)
+        {
+            index = AlpsHashIndex(AlpsHashU(k, p.ord, seed * 17 + 11), count);
+        }
+        else
+        {
+            float shift = k * AlpsRead(e + ColorOffset);
+            float whole = floor(shift + ALPS_EPS);
+            mix = shift - whole < ALPS_EPS ? 0.0 : shift - whole;
+            index = AlpsImod(p.ord + (int)whole, count);
+        }
+
+        float x = saturate((at - p.start) / max(ALPS_EPS, p.naturalEnd - p.start)) * (CurveSamples - 1);
+        int i = min(CurveSamples - 2, (int)floor(x));
+        int first = AlpsReadInt(e + EffectPaletteStart);
+        float3 colour = 0.0;
+        int entries = mix > 0.0 ? 2 : 1;
+        [loop]
+        for (int n = 0; n < entries; n++)
+        {
+            int row = show.colors + (first + AlpsImod(index + n, count)) * ColorStride;
+            float3 c;
+            if (AlpsRead(row + ColorIsGradient) > 0.5)
+            {
+                int a = row + ColorGradient + i * 3;
+                c = lerp(float3(AlpsRead(a), AlpsRead(a + 1), AlpsRead(a + 2)), float3(AlpsRead(a + 3), AlpsRead(a + 4), AlpsRead(a + 5)), x - i);
+            }
+            else
+            {
+                c = float3(AlpsRead(row + ColorSolid), AlpsRead(row + ColorSolid + 1), AlpsRead(row + ColorSolid + 2));
+            }
+
+            colour += (n == 0 ? 1.0 - mix : mix) * c;
+        }
+
+        pv.xyz = colour;
+        return true;
+    }
+
+    if (kind == KindCone)
+    {
+        if (motion == ConeSway)
+        {
+            float back = AlpsSpreadValue(e + ConeReturnWidth, k);
+            pv.x = part == ALPS_PART_REST ? back : lerp(back, AlpsSpreadValue(e + ConeWidth, k), AlpsTwoAt(at, shape, p));
+        }
+        else if (motion == ConeRandom)
+        {
+            pv.x = lerp(AlpsRead(e + ConeRandomMin), AlpsRead(e + ConeRandomMax), AlpsHash01(k, p.ord, seed * 13 + 3));
+        }
+        else
+        {
+            pv.x = AlpsSpreadValue(e + ConeWidth, k);
+        }
+
+        return true;
+    }
+
+    if (kind == KindFlicker)
+    {
+        // While a hit is on, brightness is multiplied by 1 - strength * noise, the fades scaling
+        // the strength. A rest does not flicker.
+        float strength = 0.0;
+        if (part != ALPS_PART_REST && at - p.start >= -ALPS_EPS && at - p.naturalEnd < -ALPS_EPS)
+        {
+            float rise = p.fadeIn > 0.0 ? AlpsEaseIn(shape, saturate((at - p.start) / max(p.fadeIn, 1e-30))) : 1.0;
+            float fall = p.fadeOut > 0.0 ? AlpsEaseBack(shape, saturate((p.naturalEnd - at) / max(p.fadeOut, 1e-30))) : 1.0;
+            strength = saturate(AlpsRead(e + FlickerStrength)) * rise * fall;
+        }
+
+        float noise = saturate(AlpsNoise(seconds * AlpsRead(e + FlickerSpeed) + k * AlpsRead(e + FlickerStagger), 3.7 + seed * 0.071));
+        pv.x = 1.0 - strength * noise;
+        pv.y = strength;
+        return true;
+    }
+
+    if (kind == KindGobo)
+    {
+        int count = AlpsReadInt(e + EffectPaletteCount);
+        if (count <= 0) return false;
+        float beatsPerTurn = AlpsRead(e + GoboRotationBeats);
+        pv.x = AlpsRead(show.gobos + AlpsReadInt(e + EffectPaletteStart) + AlpsImod(p.ord, count));
+        pv.y = AlpsWrap360(360.0 * (beatsPerTurn > 0.0 ? turnBeats / beatsPerTurn : 0.0) + k * AlpsRead(e + GoboStagger));
+        return true;
+    }
+
+    // Laser: the beams go round the other way on the mirrored half of a symmetric order.
+    float spinBeats = AlpsRead(e + LaserSpinBeats);
+    float spin = spinBeats > 0.0 ? turnBeats / spinBeats : 0.0;
+    pv.x = AlpsSpreadValue(e + LaserFlatness, k);
+    pv.y = AlpsSpreadValue(e + LaserBeams, k);
+    pv.z = AlpsSpreadValue(e + LaserThickness, k);
+    pv.w = AlpsWrap360(360.0 * (mirrored ? -spin : spin));
+    return true;
+}
+
+// --- One lane ----------------------------------------------------------------------------
+
+// The held pose: the move that ended last before the beat, found once per evaluation, as
+// the piece it ended on, or the default pan and tilt when none did.
+struct AlpsHeld
+{
+    int note;
+    int part;
+    int j;
+    float tb;
+    bool atEnd;
+    int member;
+    float pan;
+    float tilt;
+};
+
+// Blends the piece value <pv> over <lb> by weight <w> and says whether the result is a value.
+// Every blend of two poses is linear in pan and in tilt; discrete channels switch at half
+// weight.
+bool AlpsBlend(int kind, inout float4 lb, bool bValid, float4 pv, bool vValid, float w)
+{
+    float k = max(0.0, w);
+    if (kind == KindBrightness)
+    {
+        lb.x = lerp(bValid ? lb.x : 0.0, pv.x, k);
+        return true;
+    }
+
+    if (!vValid) return bValid;
+    if (!bValid)
+    {
+        if (w < 0.0) return false;
+        lb = pv;
+        return true;
+    }
+
+    if (kind == KindMove)
+    {
+        lb.xyz = lerp(lb.xyz, pv.xyz, k);
+        lb.w = k >= 0.5 ? pv.w : lb.w;
+    }
+    else if (kind == KindColor)
+    {
+        lb.xyz = lerp(lb.xyz, pv.xyz, k);
+    }
+    else if (kind == KindCone)
+    {
+        lb.x = lerp(lb.x, pv.x, k);
+    }
+    else if (kind == KindLaser)
+    {
+        lb.xyz = lerp(lb.xyz, pv.xyz, k);
+        lb.w = k >= 0.5 ? pv.w : lb.w;
+    }
+    else
+    {
+        lb = k >= 0.5 ? pv : lb;
+    }
+
+    return true;
+}
+
+// The value one lane gives the fixture at <member> of its target, from its active note, or
+// with <active> -1 the held pose. <accValid> and <acc> are what lies under the lane. Leaves the
+// value in <lb> and says whether there is one.
+bool AlpsComposeLane(AlpsShow show, int kind, int active, int member, float T, float seconds, bool accValid, float4 acc, AlpsHeld held, out float4 lb)
+{
+    int lvNote[ALPS_CHAIN_LEVELS];
+    int lvPart[ALPS_CHAIN_LEVELS];
+    int lvJ[ALPS_CHAIN_LEVELS];
+    int lvExt[ALPS_CHAIN_LEVELS];
+    float lvTb[ALPS_CHAIN_LEVELS];
+    int lvType[ALPS_CHAIN_LEVELS];
+    float lvWeight[ALPS_CHAIN_LEVELS];
+    [unroll]
+    for (int z = 0; z < ALPS_CHAIN_LEVELS; z++)
+    {
+        lvNote[z] = -1;
+        lvPart[z] = 0;
+        lvJ[z] = 0;
+        lvExt[z] = 0;
+        lvTb[z] = 0.0;
+        lvType[z] = ALPS_TYPE_OWN;
+        lvWeight[z] = 1.0;
+    }
+
+    int levels = 0;
+    int term = ALPS_TERM_HELD;
+    int frozenNote = -1;
+    int frozenPart = 0;
+    int frozenJ = 0;
+    float frozenTb = 0.0;
+    bool frozenAtEnd = false;
+    lb = 0;
+
+    // Walk back: what the active piece comes in from, while a piece does not show at full weight.
+    if (active >= 0)
+    {
+        term = ALPS_TERM_NONE;
+        int note = active;
+        int part = ALPS_PART_WHOLE;
+        int j = 0;
+        bool ext = false;
+        float tb = T;
+        int r0 = AlpsNoteRow(show, note);
+        int k0 = AlpsPositionK(show, note, member);
+        if (AlpsRead(r0 + NoteRepeat) > 0.0)
+        {
+            part = AlpsPieceAt(show, note, T, k0, false, false, j);
+        }
+        else
+        {
+            tb = T - AlpsRead(r0 + NoteLag) * k0;
+        }
+
+        // The walk stops by its flag rather than by break: fxc cannot map a break from inside
+        // the branches it takes, and a break after work in a loop has miscompiled before.
+        bool walking = true;
+        [loop]
+        for (int d = 0; walking && d < ALPS_CHAIN_LEVELS; d++)
+        {
+            lvNote[d] = note;
+            lvPart[d] = part;
+            lvJ[d] = j;
+            lvExt[d] = ext ? 1 : 0;
+            lvTb[d] = tb;
+            lvWeight[d] = 1.0;
+            lvType[d] = ALPS_TYPE_OWN;
+            levels = d + 1;
+            int r = AlpsNoteRow(show, note);
+            int k = AlpsPositionK(show, note, member);
+            int motion = AlpsReadInt(AlpsEffectRow(show, note) + EffectMotion);
+            bool pat = AlpsRead(r + NoteRepeat) > 0.0;
+
+            // What comes next: 0 the note before, 1 nothing (this level has full weight), 2 the
+            // rest or hit before in the same note.
+            int next = 0;
+            if (kind == KindFlicker)
+            {
+                next = 1;
+            }
+            else if (pat && !AlpsReached(show, note, tb, k))
+            {
+                lvType[d] = ALPS_TYPE_NOT_REACHED;
+            }
+            else
+            {
+                float w = AlpsFadeWeight(show, kind, motion, note, part, j, ext, k, tb);
+                lvWeight[d] = w;
+                if (w >= 1.0)
+                {
+                    next = 1;
+                }
+                else
+                {
+                    lvType[d] = ALPS_TYPE_BLEND;
+                    // A copy follows the rest or the copy before it in its own note; a note that
+                    // does not repeat, repeating brightness and a note's own first hit follow the
+                    // note before.
+                    bool fromNoteBefore = part == ALPS_PART_WHOLE || part == ALPS_PART_PATTERN
+                        || (part == ALPS_PART_HIT && AlpsRead(r + NoteSource) > 0.5 && j <= 0);
+                    next = fromNoteBefore ? 0 : 2;
+                }
+            }
+
+            if (next == 1)
+            {
+                term = ALPS_TERM_NONE;
+                walking = false;
+            }
+            else if (next == 2)
+            {
+                if (d == ALPS_MAX_DEPTH)
+                {
+                    term = ALPS_TERM_UNDER;
+                    walking = false;
+                }
+                else
+                {
+                    if (part == ALPS_PART_REST)
+                    {
+                        part = ALPS_PART_HIT;
+                    }
+                    else
+                    {
+                        part = AlpsRead(r + NoteHit) < AlpsRead(r + NoteRepeat) - ALPS_EPS ? ALPS_PART_REST : ALPS_PART_HIT;
+                        j -= 1;
+                    }
+
+                    tb = T;
+                }
+            }
+            else
+            {
+                int prev = AlpsReadInt(r + NotePrev);
+                int pr = AlpsNoteRow(show, prev);
+                int pk = AlpsPositionK(show, prev, member);
+                bool prevPat = AlpsRead(pr + NoteRepeat) > 0.0;
+                float prevEnd = AlpsRead(pr + NoteEnd);
+                if (prev < 0)
+                {
+                    term = ALPS_TERM_UNDER;
+                    walking = false;
+                }
+                else if (AlpsRead(r + NotePrevAbuts) < 0.5)
+                {
+                    // A note before that ends before this one starts is not faded from, but
+                    // colour, cone, gobo and laser keep it as it ended when nothing is under the lane.
+                    term = ALPS_TERM_UNDER_FROZEN;
+                    frozenNote = prev;
+                    if (prevPat)
+                    {
+                        frozenPart = AlpsPieceAt(show, prev, 0.0, pk, false, true, frozenJ);
+                        frozenAtEnd = true;
+                    }
+                    else
+                    {
+                        frozenPart = ALPS_PART_WHOLE;
+                        frozenJ = 0;
+                        frozenTb = prevEnd - AlpsRead(pr + NoteLag) * pk;
+                    }
+
+                    walking = false;
+                }
+                else if (d == ALPS_MAX_DEPTH)
+                {
+                    term = ALPS_TERM_UNDER;
+                    walking = false;
+                }
+                else
+                {
+                    // The note before goes on: a repeating one with its hits carried on past its end.
+                    note = prev;
+                    ext = false;
+                    j = 0;
+                    tb = T;
+                    if (prevPat)
+                    {
+                        ext = T - prevEnd >= -ALPS_EPS;
+                        part = AlpsPieceAt(show, prev, T, pk, ext, !ext, j);
+                    }
+                    else
+                    {
+                        part = ALPS_PART_WHOLE;
+                        tb = T - AlpsRead(pr + NoteLag) * pk;
+                    }
+                }
+            }
         }
     }
+
+    // Fold forward, from what is under the bottom of the chain up to the active piece.
+    bool bValid = false;
+    if ((term == ALPS_TERM_UNDER || term == ALPS_TERM_UNDER_FROZEN) && kind != KindBrightness && accValid)
+    {
+        lb = acc;
+        bValid = true;
+    }
+
+    [loop]
+    for (int step = levels; step >= 0; step--)
+    {
+        int note = -1;
+        int part = 0;
+        int j = 0;
+        bool ext = false;
+        float tb = 0.0;
+        bool atEnd = false;
+        int who = member;
+        bool evaluate = true;
+        bool own = true;
+        float w = 1.0;
+        if (step == levels)
+        {
+            if (term == ALPS_TERM_HELD)
+            {
+                if (held.note < 0)
+                {
+                    lb = float4(held.pan, held.tilt, 1.0, 0.0);
+                    bValid = true;
+                    evaluate = false;
+                }
+                else
+                {
+                    note = held.note;
+                    part = held.part;
+                    j = held.j;
+                    tb = held.tb;
+                    atEnd = held.atEnd;
+                    who = held.member;
+                }
+            }
+            else if (term == ALPS_TERM_UNDER_FROZEN && !bValid && (kind == KindColor || kind == KindCone || kind == KindLaser || kind == KindGobo))
+            {
+                note = frozenNote;
+                part = frozenPart;
+                j = frozenJ;
+                tb = frozenTb;
+                atEnd = frozenAtEnd;
+            }
+            else
+            {
+                evaluate = false;
+            }
+        }
+        else
+        {
+            int type = lvType[step];
+            if (type == ALPS_TYPE_NOT_REACHED)
+            {
+                if (kind == KindBrightness && !bValid)
+                {
+                    lb.x = 0.0;
+                    bValid = true;
+                }
+
+                evaluate = false;
+            }
+            else
+            {
+                note = lvNote[step];
+                part = lvPart[step];
+                j = lvJ[step];
+                ext = lvExt[step] > 0;
+                tb = lvTb[step];
+                own = type == ALPS_TYPE_OWN;
+                w = lvWeight[step];
+            }
+        }
+
+        if (!evaluate) continue;
+
+        float4 pv;
+        bool vValid = AlpsEvalPiece(show, kind, note, part, j, ext, tb, atEnd, who, seconds, acc, pv);
+        if (own)
+        {
+            lb = pv;
+            bValid = vValid;
+            if (step == levels && term == ALPS_TERM_HELD)
+            {
+                lb.z = 1.0;
+                lb.w = 0.0;
+            }
+
+            continue;
+        }
+
+        bValid = AlpsBlend(kind, lb, bValid, pv, vValid, w);
+    }
+
+    return bValid;
 }
 
-// --- Composition -------------------------------------------------------------------------
+// --- One fixture -------------------------------------------------------------------------
 
-// Channels that switch instead of blending.
-bool AlpsIsDiscrete(int channel)
-{
-    return channel == FrameGobo || channel == FrameTrackEffect;
-}
-
-// Channels of how the light looks, its colour, its cone and the shape of a laser's, which
-// mix as light.
-bool AlpsMixesAsLight(int channel)
-{
-    return channel == FrameRed || channel == FrameGreen || channel == FrameBlue
-        || channel == FrameConeWidth || channel == FrameConeLength
-        || channel == FrameLaserFlatness || channel == FrameLaserBeams || channel == FrameLaserThickness;
-}
-
-// Position of a fixture inside a group, or -1 when it is not a member.
-int AlpsIndexInGroup(AlpsShow show, int group, int fixture)
-{
-    if (group < 0 || group >= show.groups || fixture < 0 || fixture >= show.groupColumns) return -1;
-    return AlpsReadInt(show.groupIndex + group * show.groupColumns + fixture);
-}
-
-// The end of <clip> when it is over at <time> and was the last to turn the head of <fixture>
-// there, otherwise -1.
-float AlpsMoveEnd(int clip, int fixture, float time, AlpsShow show)
-{
-    int row = show.clips + clip * ClipStride;
-    float end = AlpsRead(row + ClipEnd);
-    int moves = AlpsReadInt(row + ClipMoves);
-    if (moves <= 0 || end > time) return -1.0;
-
-    int index = AlpsIndexInGroup(show, AlpsReadInt(row + ClipGroup), fixture);
-    if (index < 0) return -1.0;
-
-    // Odd and even count order positions from 1, as AlpsEvaluateClip does.
-    int k = AlpsReadInt(show.positions + AlpsReadInt(row + ClipPositionStart) + index * 2);
-    int parity = k % 2 == 0 ? 2 : 1;
-    return (moves & parity) != 0 ? end : -1.0;
-}
-
-// The frame of one fixture at <time>, composed from the clips alone. <moved> tells whether a
-// clip turns the head, and <heldUntil> the end of the last clip that turned it before, -1
-// when none did.
-//
-// Clips are listed by layer. Inside a layer, overlapping clips blend by their weights. A
-// layer then covers the layers below it by its total weight, per channel, so a later track
-// only overrides the channels its effects drive. Channels nobody drives keep the fixture
-// default, except brightness, which is dark until a brightness effect lights it. Colour and
-// cone cover by brightness as well (AlpsMixesAsLight), so they only blend with layers below
-// that are lit, and a brightness fade does not pull them toward the default.
-//
-// Pan and tilt start from the default, and the lowest layer moving the head covers it by its
-// mix in alone: a clip mixing in turns the head from where it stopped, and one mixing out
-// keeps its own pose to the end, where the head then stops. <baseShows> is how much of the
-// pan and tilt it started from still shows, which AlpsEvaluateFixture swaps for where the head
-// stopped.
-void AlpsComposeFixture(int fixture, float time, out float result[FrameStride], out bool moved, out float heldUntil, out float baseShows, AlpsShow show)
+// The frame of one fixture at <seconds> of sequence time, as the FrameStride channels of
+// AlpsShowLayout. <moved> tells whether a move note other than tracking turns the head at that
+// time, which the frames pass needs to know whether a head a tracked user left stays there.
+void AlpsEvaluateFixture(int fixture, float seconds, out float result[FrameStride], out bool moved, AlpsShow show)
 {
     moved = false;
-    heldUntil = -1.0;
-    baseShows = 1.0;
     int defaultRow = show.defaults + fixture * FrameStride;
     [unroll]
     for (int ch = 0; ch < FrameStride; ch++)
@@ -1047,196 +1392,197 @@ void AlpsComposeFixture(int fixture, float time, out float result[FrameStride], 
 
     result[FrameBrightness] = 0.0;
 
-    // A mirror ball turns all the time, by the show's time alone, so every visitor and a seek
-    // see it where it is. A gobo effect's turn covers it.
-    float idle = result[FrameGoboRotation] + time * AlpsRead(show.fixtureInfo + fixture * ALPS_FIXTURE_INFO_STRIDE + ALPS_INFO_IDLE_SPIN);
-    result[FrameGoboRotation] = idle - floor(idle / 360.0) * 360.0;
-    if (show.bucketCount <= 0 || show.bucketSeconds <= 0.0) return;
+    // A mirror ball turns by the time alone where no gobo turns it.
+    result[FrameGoboRotation] = AlpsWrap360(result[FrameGoboRotation] + seconds * AlpsRead(show.fixtureInfo + fixture * ALPS_FIXTURE_INFO_STRIDE + ALPS_INFO_IDLE_SPIN));
+    if (fixture < 0 || fixture >= show.fixtureCount || show.bucketCount <= 0) return;
 
-    int bucket = clamp((int)floor(time / show.bucketSeconds), 0, show.bucketCount - 1);
-    int first = AlpsReadInt(show.bucketStart + bucket);
-    int end = AlpsReadInt(show.bucketStart + bucket + 1);
+    float T = AlpsBeatAt(show, seconds);
+    int bucket = (int)clamp(floor((T - show.bucketOrigin) / show.bucketBeats), 0.0, show.bucketCount - 1.0);
+    int bucketRow = show.bucketStart + bucket * KindCount;
 
-    float sum[FrameStride];
-    float weightSum[FrameStride];
-    [unroll]
-    for (int w = 0; w < FrameStride; w++)
+    // The held pose: the move that ended last, the later in note order on a tie. A fixture
+    // whose lag kept it from reaching a note before its end was not moved by it.
+    AlpsHeld held;
+    held.note = -1;
+    held.part = ALPS_PART_WHOLE;
+    held.j = 0;
+    held.tb = 0.0;
+    held.atEnd = false;
+    held.member = -1;
+    held.pan = AlpsRead(defaultRow + FramePan);
+    held.tilt = AlpsRead(defaultRow + FrameTilt);
+    float heldEnd = 0.0;
+    int heldK = 0;
+    int moveFirst = AlpsReadInt(bucketRow + KindMove);
+    int moveLast = AlpsReadInt(bucketRow + KindMove + 1);
+    [loop]
+    for (int h = moveFirst; h < moveLast; h++)
     {
-        sum[w] = 0.0;
-        weightSum[w] = 0.0;
+        int note = AlpsReadInt(show.bucketNotes + h);
+        int r = AlpsNoteRow(show, note);
+        if (AlpsRead(r + NotePose) < 0.5) continue;
+        int member = AlpsMemberOf(show, AlpsReadInt(r + NoteTarget), fixture);
+        if (member < 0) continue;
+        float end = AlpsRead(r + NoteEnd);
+        if (end - T > ALPS_EPS) continue;
+        int k = AlpsPositionK(show, note, member);
+        float lag = AlpsRead(r + NoteLag);
+        if (AlpsRead(r + NoteRepeat) > 0.0)
+        {
+            if (AlpsRead(r + NoteSource) > 0.5 && (end - AlpsRead(r + NoteFirstHit)) - lag * k < ALPS_EPS) continue;
+        }
+        else if ((end - AlpsRead(r + NoteStart)) - lag * k <= ALPS_EPS)
+        {
+            continue;
+        }
+
+        if (held.note < 0 || end >= heldEnd)
+        {
+            held.note = note;
+            heldEnd = end;
+            held.member = member;
+            heldK = k;
+        }
     }
 
-    // A move's blackout on return covers the layers below with its pose, and darkens the
-    // brightness once every layer is composed, whichever layer lights it.
-    float returnMask = 1.0;
-    float maskSum = 0.0;
-
-    float layer = -1.0;
-    float mixInSum = 0.0;
-    [loop]
-    for (int i = first; i <= end; i++)
+    if (held.note >= 0)
     {
-        // Past the last clip, or where a new layer starts, the layer so far covers the frame.
-        bool last = i == end;
-        int clip = last ? 0 : AlpsReadInt(show.bucketClips + i);
-        int row = show.clips + clip * ClipStride;
-        float clipLayer = last ? -2.0 : AlpsRead(row + ClipLayer);
-        if (clipLayer != layer)
+        int r = AlpsNoteRow(show, held.note);
+        if (AlpsRead(r + NoteRepeat) > 0.0)
         {
-            // Colour and cone mix as light: each side counts by how bright it is, so a dark
-            // layer below, or the empty clip a mix blends with, does not pull them toward the
-            // default.
-            float below = result[FrameBrightness];
-            float above = weightSum[FrameBrightness] > 0.0 ? sum[FrameBrightness] / weightSum[FrameBrightness] : below;
-            bool layerMoves = weightSum[FramePan] > 0.0 || weightSum[FrameTilt] > 0.0;
-            float poseShare = moved ? saturate(weightSum[FramePan]) : saturate(mixInSum);
-
-            // A head tracking a user is no longer coming back from anything.
-            if (weightSum[FrameTrackEffect] >= 0.5 && sum[FrameTrackEffect] > 0.0)
-            {
-                returnMask = 1.0;
-            }
-            else if (weightSum[FramePan] > 0.0)
-            {
-                returnMask = lerp(returnMask, maskSum / weightSum[FramePan], poseShare);
-            }
-
-            maskSum = 0.0;
-
-            [unroll]
-            for (int ch = 0; ch < FrameStride; ch++)
-            {
-                float coverage = weightSum[ch];
-                if (coverage > 0.0)
-                {
-                    float share = saturate(coverage);
-                    if (AlpsMixesAsLight(ch))
-                    {
-                        float lit = share * above;
-                        float mixed = lit + (1.0 - share) * below;
-                        share = mixed > 0.0 ? lit / mixed : 1.0;
-                    }
-
-                    if (ch == FramePan || ch == FrameTilt)
-                    {
-                        share = poseShare;
-                    }
-
-                    result[ch] = AlpsIsDiscrete(ch)
-                        ? (coverage >= 0.5 ? sum[ch] : result[ch])
-                        : lerp(result[ch], sum[ch] / coverage, share);
-                }
-
-                sum[ch] = 0.0;
-                weightSum[ch] = 0.0;
-            }
-
-            if (layerMoves)
-            {
-                baseShows *= 1.0 - poseShare;
-            }
-
-            moved = moved || layerMoves;
-            mixInSum = 0.0;
-            layer = clipLayer;
+            // As the note was at its end; the rest after a hit that does not swing holds the hit.
+            int part = AlpsPieceAt(show, held.note, 0.0, heldK, false, true, held.j);
+            if (part == ALPS_PART_REST && AlpsReadInt(AlpsEffectRow(show, held.note) + EffectMotion) != MoveSwing) part = ALPS_PART_HIT;
+            held.part = part;
+            held.atEnd = true;
         }
-
-        if (last)
+        else
         {
-            result[FrameBrightness] *= returnMask;
-            break;
+            held.part = ALPS_PART_WHOLE;
+            held.tb = heldEnd - AlpsRead(r + NoteLag) * heldK;
         }
+    }
 
-        // The bucket also lists the clips that last turned a head before it.
-        heldUntil = max(heldUntil, AlpsMoveEnd(clip, fixture, time, show));
-
-        float weight = AlpsClipWeight(row, time);
-        if (weight <= 0.0) continue;
-
-        int index = AlpsIndexInGroup(show, AlpsReadInt(row + ClipGroup), fixture);
-        if (index < 0) continue;
-
-        AlpsFrame frame = AlpsEmptyFrame();
-        AlpsEvaluateClip(clip, index, time, frame, show);
-        if (frame.written[FramePan])
+    // Every kind: the lanes in track order, each covering the ones above it.
+    float mask = 1.0;
+    float level = 0.0;
+    [loop]
+    for (int kind = 0; kind < KindCount; kind++)
+    {
+        int first = AlpsReadInt(bucketRow + kind);
+        int last = AlpsReadInt(bucketRow + kind + 1);
+        bool accValid = false;
+        float4 acc = 0;
+        int lane = -1;
+        int active = -1;
+        int activeMember = -1;
+        [loop]
+        for (int i = first - 1; i <= last; i++)
         {
-            mixInSum += AlpsClipMixIn(row, time);
-            maskSum += frame.returnMask * weight;
-        }
-
-        [unroll]
-        for (int ch = 0; ch < FrameStride; ch++)
-        {
-            if (!frame.written[ch]) continue;
-            if (AlpsIsDiscrete(ch))
+            // Which lane to compose in this pass: -2 none, -1 the held pose, else its active note.
+            int compose = -2;
+            int composeMember = -1;
+            if (i == first - 1)
             {
-                if (weight > weightSum[ch])
-                {
-                    sum[ch] = frame.value[ch];
-                    weightSum[ch] = weight;
-                }
+                if (kind == KindMove) compose = -1;
             }
             else
             {
-                sum[ch] += frame.value[ch] * weight;
-                weightSum[ch] += weight;
+                int note = -1;
+                if (i < last) note = AlpsReadInt(show.bucketNotes + i);
+                int member = -1;
+                int noteLane = -1;
+                if (note >= 0)
+                {
+                    int r = AlpsNoteRow(show, note);
+                    member = AlpsMemberOf(show, AlpsReadInt(r + NoteTarget), fixture);
+                    noteLane = AlpsReadInt(r + NoteTrack);
+                }
+
+                if (note < 0 || member >= 0)
+                {
+                    if (noteLane != lane)
+                    {
+                        if (active >= 0)
+                        {
+                            compose = active;
+                            composeMember = activeMember;
+                        }
+
+                        lane = noteLane;
+                        active = -1;
+                    }
+
+                    if (note >= 0)
+                    {
+                        int r = AlpsNoteRow(show, note);
+                        if (AlpsRead(r + NoteStart) - T <= ALPS_EPS && T - AlpsRead(r + NoteEnd) < -ALPS_EPS)
+                        {
+                            active = note;
+                            activeMember = member;
+                        }
+                    }
+                }
             }
-        }
-    }
-}
 
-// The final frame of one fixture at <time>. A head no clip moves stops where the last clip
-// that turned it left it, taken from that clip's end, so it depends on the time alone and a
-// late joiner sees the same pose, and a clip mixing in turns it from there. <moved> tells
-// whether a clip turns the head at <time>.
-void AlpsEvaluateFixture(int fixture, float time, out float result[FrameStride], out bool moved, AlpsShow show)
-{
-    moved = false;
-    float heldUntil = -1.0;
-    float baseShows = 0.0;
-    [unroll]
-    for (int r = 0; r < FrameStride; r++)
-    {
-        result[r] = 0.0;
-    }
-
-    // One loop composes the time and then, if the pan and tilt it started from still show,
-    // the moment the last move ended, so the composition is compiled once. Pan and tilt are
-    // linear in what they started from, so the pose the head stopped in replaces the default
-    // by the share that shows. That pose is taken with the default below it, so a clip that
-    // ended while still mixing in counts from the default.
-    int defaultRow = show.defaults + fixture * FrameStride;
-    [loop]
-    for (int step = 0; step < 2; step++)
-    {
-        if (step == 1 && (baseShows <= 0.0 || heldUntil < 0.0)) break;
-
-        float frame[FrameStride];
-        bool passMoved;
-        float passHeld;
-        float passShows;
-        AlpsComposeFixture(fixture, step == 0 ? time : heldUntil - ALPS_HOLD_LEAD, frame, passMoved, passHeld, passShows, show);
-
-        [unroll]
-        for (int ch = 0; ch < FrameStride; ch++)
-        {
-            if (step == 0)
+            if (compose > -2)
             {
-                result[ch] = frame[ch];
-            }
-            else if (passMoved && (ch == FramePan || ch == FrameTilt))
-            {
-                result[ch] += baseShows * (frame[ch] - AlpsRead(defaultRow + ch));
+                float4 lb;
+                if (AlpsComposeLane(show, kind, compose, composeMember, T, seconds, accValid, acc, held, lb))
+                {
+                    acc = lb;
+                    accValid = true;
+                }
+
+                if (kind == KindMove && compose >= 0 && AlpsRead(AlpsNoteRow(show, compose) + NotePose) > 0.5)
+                {
+                    moved = true;
+                }
             }
         }
 
-        if (step == 0)
+        if (!accValid) continue;
+        if (kind == KindMove)
         {
-            moved = passMoved;
-            heldUntil = passHeld;
-            baseShows = passShows;
+            result[FramePan] = acc.x;
+            result[FrameTilt] = acc.y;
+            mask = acc.z;
+            result[FrameTrackEffect] = acc.w;
+        }
+        else if (kind == KindBrightness)
+        {
+            level = acc.x;
+        }
+        else if (kind == KindColor)
+        {
+            result[FrameRed] = acc.x;
+            result[FrameGreen] = acc.y;
+            result[FrameBlue] = acc.z;
+        }
+        else if (kind == KindCone)
+        {
+            result[FrameConeWidth] = acc.x;
+        }
+        else if (kind == KindFlicker)
+        {
+            result[FrameBrightnessScale] = acc.x;
+        }
+        else if (kind == KindGobo)
+        {
+            result[FrameGobo] = acc.x;
+            result[FrameGoboRotation] = acc.y;
+        }
+        else
+        {
+            result[FrameLaserFlatness] = acc.x;
+            result[FrameLaserBeams] = acc.y;
+            result[FrameLaserThickness] = acc.z;
+            result[FrameLaserSpin] = acc.w;
         }
     }
+
+    // Blackout on return darkens the composed brightness last, whichever track lights it.
+    result[FrameBrightness] = level * 100.0 * mask;
 }
 
 #endif

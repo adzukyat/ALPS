@@ -80,6 +80,8 @@ namespace AdzukiSoft.ALPS.Tests
             director.playableAsset = timeline;
             var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Bar");
             director.SetGenericBinding(track, fixture);
+            // And a track of a show, which names its target through the director.
+            var showTrack = AlpsTestShows.Bind(director, AlpsTestShows.AddShow(timeline), fixture);
 
             var items = AlpsVrslMigration.Find();
             Assert.AreEqual(1, items.Count);
@@ -92,6 +94,7 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.NotNull(bar.ResolveTarget());
             Assert.AreEqual(AlpsVRSLMultiLightBar.SegmentCount, bar.Fixtures().Count);
             Assert.AreSame(bar, director.GetGenericBinding(track), "The track drives the bar's segments now.");
+            Assert.AreSame(bar, AlpsShowTrack.ResolveTarget(director, showTrack), "So does the show's track.");
             Object.DestroyImmediate(timeline);
         }
 

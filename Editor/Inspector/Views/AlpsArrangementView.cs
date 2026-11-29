@@ -50,7 +50,7 @@ namespace AdzukiSoft.ALPS.Editor
             settings.EnsureLimits();
             AddToClassList("alps-root");
 
-            var styleSheet = AlpsStyleSheets.Load(AlpsClipInspectorView.StyleSheetName);
+            var styleSheet = AlpsStyleSheets.Load(AlpsStyleSheets.Inspector);
             if (styleSheet != null)
             {
                 styleSheets.Add(styleSheet);
@@ -249,21 +249,21 @@ namespace AdzukiSoft.ALPS.Editor
             var round = shape == AlpsArrangementShape.Circle || shape == AlpsArrangementShape.Polygon;
             var boxed = shape == AlpsArrangementShape.Rectangle || shape == AlpsArrangementShape.Grid;
 
-            AlpsPhaseSettingsView.Show(_spacing, arranges);
-            AlpsPhaseSettingsView.Show(_order, arranges);
-            AlpsPhaseSettingsView.Show(_symmetric, arranges);
-            AlpsPhaseSettingsView.Show(_seed, arranges && _settings.order == AlpsOrderMode.Random);
-            AlpsPhaseSettingsView.Show(_cards, arranges);
-            AlpsPhaseSettingsView.Show(_start, shape == AlpsArrangementShape.Line);
-            AlpsPhaseSettingsView.Show(_end, shape == AlpsArrangementShape.Line);
-            AlpsPhaseSettingsView.Show(_sides, shape == AlpsArrangementShape.Polygon);
-            AlpsPhaseSettingsView.Show(_columns, shape == AlpsArrangementShape.Grid);
-            AlpsPhaseSettingsView.Show(_radius, round);
-            AlpsPhaseSettingsView.Show(_angle, round);
-            AlpsPhaseSettingsView.Show(_sweep, shape == AlpsArrangementShape.Circle);
-            AlpsPhaseSettingsView.Show(_width, boxed);
-            AlpsPhaseSettingsView.Show(_depth, boxed);
-            AlpsPhaseSettingsView.Show(_target, _settings.facing == AlpsArrangementFacing.Target);
+            Show(_spacing, arranges);
+            Show(_order, arranges);
+            Show(_symmetric, arranges);
+            Show(_seed, arranges && _settings.order == AlpsOrderMode.Random);
+            Show(_cards, arranges);
+            Show(_start, shape == AlpsArrangementShape.Line);
+            Show(_end, shape == AlpsArrangementShape.Line);
+            Show(_sides, shape == AlpsArrangementShape.Polygon);
+            Show(_columns, shape == AlpsArrangementShape.Grid);
+            Show(_radius, round);
+            Show(_angle, round);
+            Show(_sweep, shape == AlpsArrangementShape.Circle);
+            Show(_width, boxed);
+            Show(_depth, boxed);
+            Show(_target, _settings.facing == AlpsArrangementFacing.Target);
 
             foreach (var animatable in _animatables)
             {
@@ -302,13 +302,11 @@ namespace AdzukiSoft.ALPS.Editor
             var view = new AlpsAnimatableView(
                 label,
                 model,
-                null,
                 () => Changed?.Invoke(),
                 unit,
                 format,
                 snaps: snaps,
                 defaults: defaults,
-                allowRange: false,
                 spreadFirstTip: AlpsStrings.Tr("arrangement.spread.first"),
                 spreadLastTip: AlpsStrings.Tr("arrangement.spread.last"));
             _animatables.Add(view);
@@ -341,6 +339,11 @@ namespace AdzukiSoft.ALPS.Editor
                 Edited();
             });
             return stepper;
+        }
+
+        private static void Show(VisualElement element, bool visible)
+        {
+            element.style.display = visible ? DisplayStyle.Flex : DisplayStyle.None;
         }
     }
 }

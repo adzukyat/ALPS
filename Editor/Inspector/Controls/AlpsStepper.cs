@@ -29,7 +29,16 @@ namespace AdzukiSoft.ALPS.Editor
 
             var minus = new Label("−");
             minus.AddToClassList(ussClassName + "__button");
-            minus.RegisterCallback<PointerDownEvent>(_ => value = Mathf.Max(Minimum, StepDown(value, Step, Subdivides)));
+            minus.RegisterCallback<PointerDownEvent>(_ =>
+            {
+                if (StepOverride != null)
+                {
+                    StepOverride(-1);
+                    return;
+                }
+
+                value = Mathf.Max(Minimum, StepDown(value, Step, Subdivides));
+            });
 
             // Four places, so the finest subdivision shows in full.
             _box = new AlpsNumberBox(unit, "0.####", ussClassName + "__text");
@@ -39,7 +48,16 @@ namespace AdzukiSoft.ALPS.Editor
 
             var plus = new Label("+");
             plus.AddToClassList(ussClassName + "__button");
-            plus.RegisterCallback<PointerDownEvent>(_ => value = Mathf.Min(Maximum, StepUp(value, Step, Subdivides)));
+            plus.RegisterCallback<PointerDownEvent>(_ =>
+            {
+                if (StepOverride != null)
+                {
+                    StepOverride(1);
+                    return;
+                }
+
+                value = Mathf.Min(Maximum, StepUp(value, Step, Subdivides));
+            });
 
             box.Add(minus);
             box.Add(_box);
@@ -61,6 +79,13 @@ namespace AdzukiSoft.ALPS.Editor
         }
 
         public float Step { get; set; }
+
+        /// <summary>
+        /// What the - and + buttons do instead of stepping the value shown, when set: it is called
+        /// with -1 or +1. A field that stands for several values that differ steps each of them
+        /// from its own this way, where stepping the one shown would set them all to it.
+        /// </summary>
+        public System.Action<int> StepOverride { get; set; }
 
         /// <summary>
         /// Below one step the buttons halve and double instead, so a beat goes to 1/2, 1/4, 1/8

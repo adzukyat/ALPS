@@ -13,9 +13,10 @@ using Object = UnityEngine.Object;
 namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
-    /// Builds the committed PreviewSmoke scene and timeline: two VRSL fixtures in a group,
-    /// a base ALPS track, an accent ALPS track layered above it, and the activation and
-    /// animation tracks a build must keep.
+    /// Builds the PreviewSmoke scene and timeline: two VRSL fixtures in a container, a show
+    /// track whose sequence has a base track and an accent track after it, both bound to the
+    /// container, and the activation and animation tracks a build must keep. The sequence runs
+    /// at 60 bpm from the start of the Timeline, so a beat is a second of the director's time.
     /// </summary>
     internal static class AlpsPreviewSmokeFixtureBuilder
     {
@@ -33,8 +34,11 @@ namespace AdzukiSoft.ALPS.Tests
         public const float PanSpread = 10f;
         public const float Tilt = 60f;
         public const float ConeWidth = 45f;
-        public const float ConeLength = 25f;
         public const int Gobo = 4;
+
+        /// <summary>When the accent note starts and how long it lasts, in beats.</summary>
+        public const float AccentStart = 1.5f;
+        public const float AccentLength = 0.5f;
         public static readonly Color Tint = new Color(0.25f, 0.5f, 1f, 1f);
 
         public const double ActivationStart = 0.25;
@@ -75,9 +79,12 @@ namespace AdzukiSoft.ALPS.Tests
         private static bool HasCompleteAssets()
         {
             var timeline = AssetDatabase.LoadAssetAtPath<TimelineAsset>(TimelinePath);
+            var sequence = timeline != null ? AlpsShowTrack.Find(timeline)?.Sequence : null;
             return timeline != null &&
                 File.Exists(ScenePath) &&
-                timeline.GetRootTracks().OfType<AlpsLightingTrack>().Count() == 2 &&
+                sequence != null &&
+                sequence.tracks.Count == 2 &&
+                !AlpsShowCompiler.CollectTracks(timeline).Any() &&
                 timeline.GetRootTracks().OfType<ActivationTrack>().Any() &&
                 timeline.GetRootTracks().OfType<AnimationTrack>().Any();
         }
@@ -90,23 +97,16 @@ namespace AdzukiSoft.ALPS.Tests
             timeline.durationMode = TimelineAsset.DurationMode.FixedLength;
             timeline.fixedDuration = 2.0;
 
-            var baseTrack = timeline.CreateTrack<AlpsLightingTrack>(null, "Base");
-            baseTrack.bpm = Bpm;
-            var baseClip = baseTrack.CreateClip<AlpsLightingClip>();
-            baseClip.displayName = "Base Cue";
-            baseClip.start = 0.0;
-            baseClip.duration = 2.0;
-            ((AlpsLightingClip)baseClip.asset).data = BuildBaseSet();
+            var showTrack = AlpsShowTrack.CreateIn(timeline);
+            var sequence = showTrack.Sequence;
+            sequence.bpm = Bpm;
+            AddBaseTrack(sequence);
 
-            var accentTrack = timeline.CreateTrack<AlpsLightingTrack>(null, "Accent");
-            accentTrack.bpm = Bpm;
-            var accentClip = accentTrack.CreateClip<AlpsLightingClip>();
-            accentClip.displayName = "Accent Cue";
-            accentClip.start = 1.5;
-            accentClip.duration = 0.5;
-            var accent = new AlpsClipEffectSet();
-            accent.Add(AlpsEffectKind.Brightness).brightness.value = AccentBrightness;
-            ((AlpsLightingClip)accentClip.asset).data = accent;
+            var accent = sequence.AddTrack(AlpsEffectKind.Brightness);
+            accent.target.exposedName = new PropertyName(AlpsShowTrack.NewTargetName());
+            AlpsTestShows.Brightness(sequence, AccentBrightness, AccentStart, AccentLength, accent);
+            AlpsShowTrack.FitDuration(showTrack.ShowClip);
+            EditorUtility.SetDirty(showTrack.ShowClipAsset);
 
             var activationTrack = timeline.CreateTrack<ActivationTrack>(null, "Activation Retained");
             var activationClip = activationTrack.CreateDefaultClip();
@@ -128,32 +128,21 @@ namespace AdzukiSoft.ALPS.Tests
             return timeline;
         }
 
-        private static AlpsClipEffectSet BuildBaseSet()
+        /// <summary>The base track: a note of every kind over the first two beats.</summary>
+        private static void AddBaseTrack(AlpsSequence sequence)
         {
-            var set = new AlpsClipEffectSet();
+            var track = sequence.AddTrack();
+            track.target.exposedName = new PropertyName(AlpsShowTrack.NewTargetName());
 
-            var move = set.Add(AlpsEffectKind.Move);
-            move.pan.value = Pan;
-            move.pan.hasSpread = true;
-            // The group holds two fixtures, so the last one sits a single step on.
-            move.pan.spreadRange = new Vector2(Pan, Pan + PanSpread);
-            move.pan.spreadRangeEnd = move.pan.spreadRange;
-            move.tilt.value = Tilt;
-
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneWidth.value = ConeWidth;
-            cone.coneLength.value = ConeLength;
-
-            var color = set.Add(AlpsEffectKind.Color);
-            color.colorStops.Add(new AlpsColorStop(Tint));
-
-            set.Add(AlpsEffectKind.Brightness).brightness.value = BaseBrightness;
-
-            var gobo = set.Add(AlpsEffectKind.Gobo);
-            gobo.goboStops.Add(new AlpsGoboStop(Gobo));
+            // The container holds two fixtures, so the last one sits a single step on.
+            AlpsTestShows.Move(sequence, Pan, Tilt, 0f, 2f, track).effect.pan = AlpsSpreadValue.Spread(Pan, Pan + PanSpread);
+            AlpsTestShows.Note(sequence, AlpsEffectKind.Cone, 0f, 2f, track).effect.width = new AlpsSpreadValue(ConeWidth);
+            AlpsTestShows.Color(sequence, Tint, 0f, 2f, track);
+            AlpsTestShows.Brightness(sequence, BaseBrightness, 0f, 2f, track);
+            var gobo = AlpsTestShows.Note(sequence, AlpsEffectKind.Gobo, 0f, 2f, track).effect;
+            gobo.gobos = new System.Collections.Generic.List<AlpsGoboStop> { new AlpsGoboStop(Gobo) };
             gobo.goboRotationBeats = 0f;
             gobo.goboFixtureStaggerDegrees = 0f;
-            return set;
         }
 
         private static void CreateSceneObjects(TimelineAsset timeline)
@@ -185,13 +174,15 @@ namespace AdzukiSoft.ALPS.Tests
                 alpsFixture.target = vrslFixture;
             }
 
+            var sequence = AlpsShowTrack.Find(timeline).Sequence;
+            foreach (var sequenceTrack in sequence.tracks)
+            {
+                director.SetReferenceValue(sequenceTrack.target.exposedName, group);
+            }
+
             foreach (var track in timeline.GetRootTracks())
             {
-                if (track is AlpsLightingTrack)
-                {
-                    director.SetGenericBinding(track, group);
-                }
-                else if (track is ActivationTrack)
+                if (track is ActivationTrack)
                 {
                     director.SetGenericBinding(track, new GameObject("Retained Activation Target"));
                 }
@@ -208,6 +199,36 @@ namespace AdzukiSoft.ALPS.Tests
             {
                 AssetDatabase.CreateFolder("Assets", folder.Substring("Assets/".Length));
             }
+        }
+
+        public const string ConvertedTimelinePath = FolderPath + "/PreviewSmokeConverted.playable";
+        public const string ReferenceAudioPath = "Packages/com.vrchat.worlds/Samples/MidiPlaybackExampleScene/AudioMidiAssets/MidiDemoLoop.mp3";
+
+        /// <summary>
+        /// Points the open scene's director at a copy of the timeline that looks like a converted
+        /// show in use: its show clip has a reference audio clip, and the old lighting track it was
+        /// converted from is still there, bound to the container. The director keeps its bindings
+        /// for the timeline it played before, as directors do. Delete the copy afterwards.
+        /// </summary>
+        public static TimelineAsset UseConvertedCopy(Context context, out AudioClip audio)
+        {
+            audio = AssetDatabase.LoadAssetAtPath<AudioClip>(ReferenceAudioPath);
+            NUnit.Framework.Assert.NotNull(audio, ReferenceAudioPath);
+            AssetDatabase.DeleteAsset(ConvertedTimelinePath);
+            NUnit.Framework.Assert.IsTrue(AssetDatabase.CopyAsset(TimelinePath, ConvertedTimelinePath));
+            var copy = AssetDatabase.LoadAssetAtPath<TimelineAsset>(ConvertedTimelinePath);
+            var asset = AlpsShowTrack.Find(copy).ShowClipAsset;
+            asset.sequence.referenceAudio = audio;
+            EditorUtility.SetDirty(asset);
+            var old = copy.CreateTrack<AlpsLightingTrack>(null, "Old Lighting");
+            old.CreateClip<AlpsLightingClip>().duration = 1.0;
+            EditorUtility.SetDirty(copy);
+            AssetDatabase.SaveAssets();
+
+            AdzukiSoft.ALPS.Editor.AlpsBuildTimeline.CarryBindings(context.Director, context.Timeline, copy);
+            context.Director.playableAsset = copy;
+            context.Director.SetGenericBinding(old, context.Group);
+            return copy;
         }
 
         /// <summary>The objects of the open PreviewSmoke scene.</summary>

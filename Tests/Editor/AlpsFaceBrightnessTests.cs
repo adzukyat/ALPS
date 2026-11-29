@@ -167,15 +167,11 @@ namespace AdzukiSoft.ALPS.Tests
             var timeline = Keep(ScriptableObject.CreateInstance<TimelineAsset>());
             var director = Keep(new GameObject("Show")).AddComponent<PlayableDirector>();
             director.playableAsset = timeline;
-            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Rig");
-            director.SetGenericBinding(track, container.GetComponent<AlpsContainer>());
-            var clip = track.CreateClip<AlpsLightingClip>();
-            clip.start = 0.0;
-            clip.duration = 10.0;
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Color.white));
-            set.Add(AlpsEffectKind.Brightness).brightness.value = level;
-            ((AlpsLightingClip)clip.asset).data = set;
+            var sequence = AlpsTestShows.AddShow(timeline);
+            AlpsTestShows.Bind(director, sequence, container.GetComponent<AlpsContainer>());
+            AlpsTestShows.Color(sequence, Color.white);
+            AlpsTestShows.Brightness(sequence, level);
+            AlpsTestShows.Fit(timeline);
 
             director.timeUpdateMode = DirectorUpdateMode.Manual;
             director.RebuildGraph();

@@ -98,8 +98,25 @@ namespace AdzukiSoft.ALPS.Editor
 
         public int SelectedIndex => _stops.Count == 0 ? -1 : Mathf.Clamp(_getSelected(), 0, _stops.Count - 1);
 
-        /// <summary>Whether delete applies. Anything selected can go, down to an empty palette.</summary>
-        public bool CanDelete => SelectedIndex >= 0;
+        /// <summary>Whether delete applies: anything selected can go, down to <see cref="MinimumStops"/>.</summary>
+        public bool CanDelete => SelectedIndex >= 0 && _stops.Count > _minimumStops;
+
+        private int _minimumStops;
+
+        /// <summary>
+        /// How few stops the trash leaves: 0 (an empty palette) unless set. A palette whose owner
+        /// fills an empty one with a default of its own keeps one, so deleting the last stop
+        /// does not quietly turn it into that default.
+        /// </summary>
+        public int MinimumStops
+        {
+            get => _minimumStops;
+            set
+            {
+                _minimumStops = Mathf.Max(0, value);
+                RefreshSwatches();
+            }
+        }
 
         /// <summary>The swatch's contents for one stop. Selection and drag are added by the base.</summary>
         protected abstract VisualElement CreateSwatch(TStop stop);
@@ -291,7 +308,7 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void DeleteAt(int index)
         {
-            if (index < 0 || index >= _stops.Count)
+            if (index < 0 || index >= _stops.Count || _stops.Count <= _minimumStops)
             {
                 return;
             }
@@ -322,7 +339,7 @@ namespace AdzukiSoft.ALPS.Editor
         {
             var tile = new VisualElement
             {
-                tooltip = CanDelete ? AlpsStrings.Tr("palette.delete") : AlpsStrings.Tr("palette.empty"),
+                tooltip = AlpsStrings.Tr(CanDelete ? "palette.delete" : _stops.Count == 0 ? "palette.empty" : "palette.last"),
             };
             tile.AddToClassList("alps-swatch");
             tile.AddToClassList("alps-swatch--action");
@@ -359,7 +376,8 @@ namespace AdzukiSoft.ALPS.Editor
                         _setSelected(index);
                         DuplicateSelected();
                     });
-                evt.menu.AppendAction(AlpsStrings.Tr("common.delete"), _ => DeleteAt(index));
+                evt.menu.AppendAction(AlpsStrings.Tr("common.delete"), _ => DeleteAt(index),
+                    _ => _stops.Count > _minimumStops ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             }));
 
             swatch.RegisterCallback<PointerDownEvent>(evt =>

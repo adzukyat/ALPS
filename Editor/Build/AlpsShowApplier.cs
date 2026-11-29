@@ -240,13 +240,6 @@ namespace AdzukiSoft.ALPS.Editor
                 return;
             }
 
-            var player = AlpsShowSetup.GetOrCreatePlayer(director);
-            if (player == null)
-            {
-                errors.Add($"The show player for director '{director.name}' could not be created.");
-                return;
-            }
-
             // Directors sharing a timeline share its build copy. Generating it again would
             // replace the asset the earlier director already points at.
             if (!builds.TryGetValue(source, out var build))
@@ -263,6 +256,29 @@ namespace AdzukiSoft.ALPS.Editor
                 builds.Add(source, build);
             }
 
+            // A Timeline that only holds old lighting tracks, or a show that drives no fixture,
+            // still loses its ALPS tracks, but gets no player, which would only draw the grid dark.
+            if (show.fixtures.Count == 0)
+            {
+                var wasPlaying = Application.isPlaying && director.state == PlayState.Playing;
+                var at = director.time;
+                AlpsBuildTimeline.SwapAndRebind(director, source, build);
+                if (wasPlaying)
+                {
+                    director.time = at;
+                    director.Play();
+                }
+
+                return;
+            }
+
+            var player = AlpsShowSetup.GetOrCreatePlayer(director);
+            if (player == null)
+            {
+                errors.Add($"The show player for director '{director.name}' could not be created.");
+                return;
+            }
+
             CopyShowToPlayer(show, player, director);
             player.dmxRows = new int[show.fixtures.Count];
             player.showToken = showToken;
@@ -272,6 +288,7 @@ namespace AdzukiSoft.ALPS.Editor
                 player.dmxRows[i] = fixture != null && rows.TryGetValue(fixture, out var row) ? row : (fixture != null && !fixture.UsesDmxRow ? -1 : i);
             }
 
+            PrebuildShowData(player);
             player.framesMaterial = shared.framesMaterial;
             player.gridMaterial = shared.gridMaterial;
             player.penlightMaterial = shared.penlightMaterial;
@@ -296,19 +313,52 @@ namespace AdzukiSoft.ALPS.Editor
             }
         }
 
+        /// <summary>
+        /// Lays the show data out once, here, into a texture the scene keeps
+        /// (<see cref="AlpsShowPlayer.showData"/>): laid out a float at a time in Udon, a large
+        /// show held a joining player up for seconds. The player writes only what it takes from
+        /// the scene when it starts, from <see cref="AlpsShowPlayer.showDataTail"/> on, and keeps
+        /// none of the arrays the texture holds.
+        /// </summary>
+        public static void PrebuildShowData(AlpsShowPlayer player)
+        {
+            var count = player.fixtureAdapter.Length;
+            var data = AlpsShowPlayer.PackShowData(
+                player.notes, player.effects, player.tempo, player.colors, player.gobos, player.positions,
+                player.bucketStart, player.bucketNotes, player.bucketBeats, player.bucketOrigin, player.groupCount, player.groupIndex,
+                count, new float[count * AlpsShowLayout.FrameStride], new float[count * AlpsShowPlayer.GpuFixtureInfoStride], player.dmxRows,
+                new float[count * AlpsShowPlayer.GpuAimStride], player.penlight);
+            var texture = AlpsShowPlayer.CreateShowTexture(data);
+            texture.name = "ALPS Show Data";
+            player.showData = texture;
+            player.showDataTail = AlpsShowPlayer.ShowTailOf(data);
+            player.notes = new float[0];
+            player.effects = new float[0];
+            player.tempo = new float[0];
+            player.colors = new float[0];
+            player.gobos = new float[0];
+            player.positions = new int[0];
+            player.bucketStart = new int[0];
+            player.bucketNotes = new int[0];
+            player.groupCount = new int[0];
+            player.groupIndex = new int[0];
+        }
+
         public static void CopyShowToPlayer(AlpsCompiledShow show, AlpsShowPlayer player, PlayableDirector director)
         {
             player.director = director;
-            player.clips = show.clips;
+            player.sequenceStart = (float)show.sequenceStart;
+            player.notes = show.notes;
             player.effects = show.effects;
-            player.parameters = show.parameters;
+            player.tempo = show.tempo;
             player.colors = show.colors;
             player.gobos = show.gobos;
             player.userNames = show.userNames;
             player.positions = show.positions;
             player.bucketStart = show.bucketStart;
-            player.bucketClips = show.bucketClips;
-            player.bucketSeconds = show.bucketSeconds;
+            player.bucketNotes = show.bucketNotes;
+            player.bucketBeats = show.bucketBeats;
+            player.bucketOrigin = show.bucketOrigin;
             player.groupCount = show.groupCount;
             player.groupIndex = show.groupIndex;
             player.penlight = show.penlight;

@@ -45,12 +45,12 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Tracking_AimsAtTheUserAndFollowsAtItsSpeed()
         {
-            var set = Set();
-            var move = set.Add(AlpsEffectKind.Move);
-            move.moveMode = AlpsMoveMode.TrackUser;
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            var move = AlpsTestShows.Note(sequence, AlpsEffectKind.Move).effect;
+            move.moveMotion = AlpsMoveMotion.Track;
             move.trackUserName = "Someone";
             move.trackSpeed = 2f;
-            var show = AlpsShowCompiler.CompileStandalone(1, Bpm, new AlpsStandaloneClip { set = set, end = 10f });
+            var show = AlpsTestShows.Compile(sequence, 1);
             Assert.AreEqual(new[] { "Someone" }, show.userNames);
 
             // The fixture's aim space is the world turned by 90 degrees around Y.
@@ -253,32 +253,32 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Grid_LaysALaserOutOnItsOwnChannels()
         {
-            var set = Set(0f);
-            var move = set.Add(AlpsEffectKind.Move);
-            move.tilt.value = 30f;
-            move.pan.hasSpread = true;
-            move.pan.spreadRange = new Vector2(40f, 120f);
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneWidth.value = 30f;
-            cone.coneLength.value = 100f;
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(new Color(0.2f, 0.4f, 1f)));
-            var brightness = set.Add(AlpsEffectKind.Brightness);
-            brightness.brightness.hasSpread = true;
-            brightness.brightness.spreadRange = new Vector2(50f, 150f);
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            AlpsTestShows.Move(sequence, 0f, 30f).effect.pan = AlpsSpreadValue.Spread(40f, 120f);
+            AlpsTestShows.Note(sequence, AlpsEffectKind.Cone).effect.width = new AlpsSpreadValue(30f);
+            AlpsTestShows.Color(sequence, new Color(0.2f, 0.4f, 1f));
+            AlpsTestShows.Brightness(sequence).effect.level = AlpsSpreadValue.Spread(50f, 150f);
 
             // Beams come whole, and their thickness reaches past what the channel holds at 1.
-            var laser = set.Add(AlpsEffectKind.Laser);
-            laser.laserFlatness.value = 60f;
-            laser.laserBeams.value = 12.4f;
-            laser.laserThickness.value = 80f;
+            var laser = AlpsTestShows.Note(sequence, AlpsEffectKind.Laser).effect;
+            laser.laserFlatness = new AlpsSpreadValue(60f);
+            laser.laserBeams = new AlpsSpreadValue(12.4f);
+            laser.laserThickness = new AlpsSpreadValue(80f);
             laser.laserSpinBeats = 4f;
-            var show = AlpsShowCompiler.CompileStandalone(3, Bpm, new AlpsStandaloneClip { set = set, end = 10f });
+            var show = AlpsTestShows.Compile(sequence, 3);
 
-            // The first fixture is a mover, the other two are lasers.
+            // The first fixture is a mover, the other two are lasers, whose cones are twice
+            // their meshes long, which no note changes.
             var info = new List<float>(NeutralInfo());
             info.AddRange(LaserInfo());
             info.AddRange(LaserInfo());
-            var gpu = Keep(new AlpsGpuShow(show, 3, info: info.ToArray()));
+            var defaults = AlpsGpuShow.NeutralDefaults(3);
+            for (var f = 0; f < 3; f++)
+            {
+                defaults[f * AlpsShowLayout.FrameStride + AlpsShowLayout.FrameConeLength] = 100f;
+            }
+
+            var gpu = Keep(new AlpsGpuShow(show, 3, info: info.ToArray(), defaults: defaults));
             var frames = gpu.FramesAt(1f);
             var grid = gpu.ReadBack(gpu.Grid);
             var spin = gpu.ReadBack(gpu.Spin);
@@ -340,12 +340,10 @@ namespace AdzukiSoft.ALPS.Tests
             // Each band reads the texels of band 0 from a colour of its own.
             var band = barRow / AlpsShowPlayer.GpuDmxBandRows;
             var local = barRow % AlpsShowPlayer.GpuDmxBandRows;
-            var set = Set(0f);
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(new Color(0.2f, 0.4f, 1f)));
-            var brightness = set.Add(AlpsEffectKind.Brightness);
-            brightness.brightness.hasSpread = true;
-            brightness.brightness.spreadRange = new Vector2(20f, 150f);
-            var show = AlpsShowCompiler.CompileStandalone(count, Bpm, new AlpsStandaloneClip { set = set, end = 10f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            AlpsTestShows.Color(sequence, new Color(0.2f, 0.4f, 1f));
+            AlpsTestShows.Brightness(sequence).effect.level = AlpsSpreadValue.Spread(20f, 150f);
+            var show = AlpsTestShows.Compile(sequence, count);
 
             // A mover on the row before the bar, the bar's twelve segments on its four rows,
             // and a mover on the row after them. Rows 6 and 7 of a band hold its channels 91
@@ -451,12 +449,12 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.AreEqual(-material.GetFloat(AlpsShowPlayer.LaserTiltProperty), frame[AlpsShowLayout.FrameTilt], 1e-4f);
             Assert.Greater(frame[AlpsShowLayout.FrameLaserBeams], 3f);
 
-            // A show without a laser effect hands the laser back how flat its material says
-            // its cone is, how many beams it has and how thick they are, in what the laser
-            // turns each channel into (VRSL-BasicLaser-DMX.shader).
-            var set = Set();
-            set.Add(AlpsEffectKind.Brightness);
-            var show = AlpsShowCompiler.CompileStandalone(1, Bpm, new AlpsStandaloneClip { set = set, end = 10f });
+            // A show without a laser note hands the laser back how flat its material says its
+            // cone is, how many beams it has and how thick they are, in what the laser turns
+            // each channel into (VRSL-BasicLaser-DMX.shader).
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            AlpsTestShows.Brightness(sequence);
+            var show = AlpsTestShows.Compile(sequence, 1);
             var gpu = Keep(new AlpsGpuShow(show, 1, info: info, defaults: frame));
             gpu.Render(1f);
             var grid = gpu.ReadBack(gpu.Grid);
@@ -572,10 +570,10 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Grid_PutsEachFixtureOnItsSharedRow()
         {
-            var set = Set();
-            set.Add(AlpsEffectKind.Brightness).brightness.value = 50f;
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Color.white));
-            var show = AlpsShowCompiler.CompileStandalone(2, Bpm, new AlpsStandaloneClip { set = set, end = 10f });
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            AlpsTestShows.Brightness(sequence, 50f);
+            AlpsTestShows.Color(sequence, Color.white);
+            var show = AlpsTestShows.Compile(sequence, 2);
 
             // Another show holds rows 0 to 4, so these two fixtures went on rows 5 and 9.
             var gpu = Keep(new AlpsGpuShow(show, 2, new[] { 5, 9 }));
@@ -592,9 +590,9 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Grid_PutsEveryChannelWhereVrslReadsIt()
         {
-            var show = Standalone(MoveSet(), ColorSet(), BrightnessSet(), ConeSet(), GoboSet());
+            var show = VariedShow();
             const float time = 1.3f;
-            var gpu = Keep(new AlpsGpuShow(show, Fixtures));
+            var gpu = Keep(new AlpsGpuShow(show, Fixtures, defaults: VariedDefaults()));
             var frames = gpu.FramesAt(time);
             var grid = gpu.ReadBack(gpu.Grid);
             var spin = gpu.ReadBack(gpu.Spin);
@@ -628,9 +626,9 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Grid_ReadsBackThroughVrslsOwnFunctions()
         {
-            var show = Standalone(MoveSet(), ColorSet(), BrightnessSet(), ConeSet(), GoboSet());
+            var show = VariedShow();
             const float time = 1.3f;
-            var gpu = Keep(new AlpsGpuShow(show, Fixtures));
+            var gpu = Keep(new AlpsGpuShow(show, Fixtures, defaults: VariedDefaults()));
             var frames = gpu.FramesAt(time);
             var grids = new[] { gpu.Grid, gpu.Spin };
             var info = NeutralInfo();
@@ -693,9 +691,9 @@ namespace AdzukiSoft.ALPS.Tests
             // The first and last row of each band. Rows 0, 120 and 240 share their texels.
             var rows = new[] { 0, 117, 120, 235, 240, 353 };
             Assert.AreEqual(Fixtures, rows.Length);
-            var show = Standalone(MoveSet(), ColorSet(), BrightnessSet(), ConeSet(), GoboSet());
+            var show = VariedShow();
             const float time = 1.3f;
-            var gpu = Keep(new AlpsGpuShow(show, Fixtures, rows));
+            var gpu = Keep(new AlpsGpuShow(show, Fixtures, rows, defaults: VariedDefaults()));
             var frames = gpu.FramesAt(time);
             var info = NeutralInfo();
 
@@ -879,16 +877,14 @@ namespace AdzukiSoft.ALPS.Tests
             var frame = new float[AlpsShowLayout.FrameStride];
             AlpsShowPlayer.CaptureVRSL(fixture, frame, 0);
 
-            // Lit for the first ten seconds, then a gobo effect turns it once every 4 beats.
-            var lit = Set();
-            lit.Add(AlpsEffectKind.Brightness);
-            var turned = Set();
-            var gobo = turned.Add(AlpsEffectKind.Gobo);
-            gobo.goboStops.Add(new AlpsGoboStop(1));
+            // Lit for the first ten seconds, then a gobo note on a later track turns it once
+            // every 4 beats.
+            var sequence = AlpsTestShows.Sequence(Bpm);
+            AlpsTestShows.Brightness(sequence, 100f, 0f, 10f, sequence.AddTrack());
+            var gobo = AlpsTestShows.Note(sequence, AlpsEffectKind.Gobo, 10f, 10f, sequence.AddTrack()).effect;
+            gobo.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(1) };
             gobo.goboRotationBeats = 4f;
-            var show = AlpsShowCompiler.CompileStandalone(1, Bpm,
-                new AlpsStandaloneClip { set = lit, start = 0f, end = 10f },
-                new AlpsStandaloneClip { set = turned, start = 10f, end = 20f, layer = 1 });
+            var show = AlpsTestShows.Compile(sequence, 1);
             var gpu = Keep(new AlpsGpuShow(show, 1, info: info, defaults: frame));
             var texel = VrslTexel(1 + 10);
             float Spin(float time)
@@ -904,100 +900,84 @@ namespace AdzukiSoft.ALPS.Tests
                 Assert.AreEqual(SpinPhase(angle), Spin(time), 1e-4f, $"The spin grid at {time} s.");
             }
 
-            // Two beats into the gobo clip at 60 BPM is half a turn.
+            // Two beats into the gobo note at 60 BPM is half a turn.
             Assert.AreEqual(180f, gpu.Evaluate(0, 12f)[AlpsShowLayout.FrameGoboRotation], 1e-2f, "A gobo effect turns the ball instead.");
             Assert.AreEqual(SpinPhase(180f), Spin(12f), 1e-4f);
         }
 
         // ------------------------------------------------------------------ shows
 
-        private static AlpsClipEffectSet Set(float spread = 0.5f)
+        /// <summary>
+        /// A show that keeps every channel on the move, a track per kind over the whole test:
+        /// a symmetric swing with blackout on return, random colours, a chase going back and
+        /// forth in reverse order over pairs, a sway of the cone and two gobos turning with a
+        /// stagger, with lag and repeats, so the fixtures differ from each other.
+        /// </summary>
+        private static AlpsCompiledShow VariedShow()
         {
-            var set = new AlpsClipEffectSet();
-            set.phase.mode = AlpsPhaseMode.Wave;
-            set.phase.SetShares(0.4f, 0.1f, 0.3f);
-            set.phase.ease = AlpsEaseType.InOutSine;
-            set.phase.fallEase = AlpsEaseType.OutBounce;
-            set.phase.beatsPerCycle = 2f;
-            set.phase.spread = spread;
-            return set;
+            var sequence = AlpsTestShows.Sequence(Bpm);
+
+            var move = AlpsTestShows.Note(sequence, AlpsEffectKind.Move, 0f, 10f, sequence.AddTrack());
+            move.symmetric = true;
+            move.repeat = 2f;
+            move.fadeIn = 0.8f;
+            move.fadeOut = 0.6f;
+            move.lag = 0.15f;
+            move.effect.moveMotion = AlpsMoveMotion.Swing;
+            move.effect.pan = new AlpsSpreadValue(10f);
+            move.effect.tilt = AlpsSpreadValue.Spread(30f, 60f);
+            move.effect.panSwing = new AlpsSpreadValue(60f);
+            move.effect.tiltSwing = new AlpsSpreadValue(20f);
+            move.effect.blackoutOnReturn = true;
+            move.effect.blackoutFadeIn = 0.2f;
+            move.effect.blackoutFadeOut = 0.1f;
+
+            var colorTrack = sequence.AddTrack();
+            var color = AlpsTestShows.Note(sequence, AlpsEffectKind.Color, 0f, 10f, colorTrack);
+            color.repeat = 1f;
+            color.effect.colorMotion = AlpsColorMotion.Random;
+            color.effect.seed = 3;
+            color.effect.colors = new List<AlpsColorStop> { new AlpsColorStop(Color.red), new AlpsColorStop(Color.green), new AlpsColorStop(new Color(0.2f, 0.4f, 1f)) };
+            AlpsTestShows.Brightness(sequence, 80f, 0f, 10f, colorTrack);
+
+            var brightness = AlpsTestShows.Note(sequence, AlpsEffectKind.Brightness, 0f, 10f, sequence.AddTrack());
+            brightness.order = AlpsOrderMode.Reverse;
+            brightness.fixtureGroupSize = 2;
+            brightness.repeat = 1f;
+            brightness.fadeIn = 0.2f;
+            brightness.fadeOut = 0.5f;
+            brightness.effect.brightnessMotion = AlpsBrightnessMotion.Chase;
+            brightness.effect.chaseCount = 1;
+            brightness.effect.chaseBounce = true;
+            brightness.effect.level = AlpsSpreadValue.Spread(40f, 150f);
+            brightness.effect.returnLevel = new AlpsSpreadValue(10f);
+
+            var cone = AlpsTestShows.Note(sequence, AlpsEffectKind.Cone, 0f, 10f, sequence.AddTrack());
+            cone.repeat = 2f;
+            cone.fadeIn = 0.5f;
+            cone.fadeOut = 0.5f;
+            cone.effect.coneMotion = AlpsConeMotion.Sway;
+            cone.effect.width = AlpsSpreadValue.Spread(10f, 70f);
+            cone.effect.returnWidth = new AlpsSpreadValue(40f);
+
+            var gobo = AlpsTestShows.Note(sequence, AlpsEffectKind.Gobo, 0f, 10f, sequence.AddTrack());
+            gobo.repeat = 1f;
+            gobo.effect.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(2), new AlpsGoboStop(5) };
+            gobo.effect.goboRotationBeats = 3f;
+            gobo.effect.goboFixtureStaggerDegrees = 20f;
+            return AlpsTestShows.Compile(sequence, Fixtures);
         }
 
-        private static AlpsClipEffectSet MoveSet()
+        /// <summary>Fixture defaults whose cone lengths differ, which no note sets.</summary>
+        private static float[] VariedDefaults()
         {
-            var set = Set();
-            set.symmetric = true;
-            var move = set.Add(AlpsEffectKind.Move);
-            move.pan.isRange = true;
-            move.pan.range = new Vector2(-60f, 60f);
-            move.tilt.isRange = true;
-            move.tilt.range = new Vector2(20f, 80f);
-            move.tilt.hasSpread = true;
-            move.tilt.spreadRange = new Vector2(20f, 40f);
-            move.tilt.spreadRangeEnd = new Vector2(70f, 90f);
-            move.panTiltPhaseOffsetDegrees = 90f;
-            return set;
-        }
-
-        private static AlpsClipEffectSet ColorSet()
-        {
-            var set = Set();
-            set.order = AlpsOrderMode.Random;
-            var color = set.Add(AlpsEffectKind.Color);
-            color.colorStops.Add(new AlpsColorStop(Color.red));
-            color.colorStops.Add(new AlpsColorStop(Color.green));
-            color.colorStops.Add(new AlpsColorStop(new Color(0.2f, 0.4f, 1f)));
-            set.Add(AlpsEffectKind.Brightness).brightness.value = 80f;
-            return set;
-        }
-
-        private static AlpsClipEffectSet BrightnessSet()
-        {
-            var set = Set();
-            set.order = AlpsOrderMode.Reverse;
-            set.phase.fixtureGroupSize = 2;
-            var brightness = set.Add(AlpsEffectKind.Brightness);
-            brightness.brightness.isRange = true;
-            brightness.brightness.range = new Vector2(10f, 150f);
-            brightness.blackoutOnReturn = true;
-            brightness.blackoutFadeIn = 0.2f;
-            brightness.blackoutFadeOut = 0.1f;
-            return set;
-        }
-
-        private static AlpsClipEffectSet ConeSet()
-        {
-            var set = Set();
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneWidth.isRange = true;
-            cone.coneWidth.timing = AlpsTimingMode.PerCycle;
-            cone.coneWidth.range = new Vector2(10f, 70f);
-            cone.coneLength.value = 30f;
-            return set;
-        }
-
-        private static AlpsClipEffectSet GoboSet()
-        {
-            var set = Set();
-            var gobo = set.Add(AlpsEffectKind.Gobo);
-            gobo.goboStops.Add(new AlpsGoboStop(2));
-            gobo.goboStops.Add(new AlpsGoboStop(5));
-            gobo.goboPhasing.timing = AlpsTimingMode.PerCycle;
-            gobo.goboRotationBeats = 3f;
-            gobo.goboFixtureStaggerDegrees = 20f;
-            return set;
-        }
-
-        /// <summary>Each set as its own clip on its own layer, over the whole test.</summary>
-        private static AlpsCompiledShow Standalone(params AlpsClipEffectSet[] sets)
-        {
-            var clips = new AlpsStandaloneClip[sets.Length];
-            for (var i = 0; i < sets.Length; i++)
+            var defaults = AlpsGpuShow.NeutralDefaults(Fixtures);
+            for (var f = 0; f < Fixtures; f++)
             {
-                clips[i] = new AlpsStandaloneClip { set = sets[i], start = 0f, end = 10f, layer = i, seed = 17 + i };
+                defaults[f * AlpsShowLayout.FrameStride + AlpsShowLayout.FrameConeLength] = 20f + 15f * f;
             }
 
-            return AlpsShowCompiler.CompileStandalone(Fixtures, Bpm, clips);
+            return defaults;
         }
 
         // ------------------------------------------------------------------ helpers

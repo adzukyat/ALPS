@@ -2,14 +2,15 @@ using System.Collections.Generic;
 
 namespace AdzukiSoft.ALPS
 {
-    /// <summary>Display metadata for the effect catalog, shared by card headers and the add list.</summary>
+    /// <summary>
+    /// The names of the effect kinds, and the order the clips of an old lighting track kept
+    /// their effects in, which their data still sorts by and the converter reports in.
+    /// </summary>
     public static class AlpsEffectCatalog
     {
         /// <summary>
-        /// The fixed order cards appear in on every clip, and the order of the add list.
-        /// It is independent of the <see cref="AlpsEffectKind"/> values, which are serialized
-        /// and mirrored by the evaluator. A new kind is appended to the enum but can be
-        /// placed anywhere here.
+        /// The order an old clip's effects are kept in. It is independent of the
+        /// <see cref="AlpsEffectKind"/> values, which are serialized and mirrored by the evaluator.
         /// </summary>
         public static readonly AlpsEffectKind[] Order =
         {
@@ -22,7 +23,7 @@ namespace AdzukiSoft.ALPS
             AlpsEffectKind.Laser,
         };
 
-        // The names and descriptions are localized, so the catalog holds the string keys and
+        // The names are localized, so the catalog holds the string keys and
         // resolves them through AlpsStrings each time the active language could differ.
         private static readonly Dictionary<AlpsEffectKind, string> NameKeys =
             new Dictionary<AlpsEffectKind, string>
@@ -34,18 +35,6 @@ namespace AdzukiSoft.ALPS
                 { AlpsEffectKind.Flicker, "effect.flicker.name" },
                 { AlpsEffectKind.Gobo, "effect.gobo.name" },
                 { AlpsEffectKind.Laser, "effect.laser.name" },
-            };
-
-        private static readonly Dictionary<AlpsEffectKind, string> DescriptionKeys =
-            new Dictionary<AlpsEffectKind, string>
-            {
-                { AlpsEffectKind.Move, "effect.move.desc" },
-                { AlpsEffectKind.Cone, "effect.cone.desc" },
-                { AlpsEffectKind.Color, "effect.color.desc" },
-                { AlpsEffectKind.Brightness, "effect.brightness.desc" },
-                { AlpsEffectKind.Flicker, "effect.flicker.desc" },
-                { AlpsEffectKind.Gobo, "effect.gobo.desc" },
-                { AlpsEffectKind.Laser, "effect.laser.desc" },
             };
 
         /// <summary>Position of <paramref name="kind"/> in <see cref="Order"/>. Unknown kinds sort last.</summary>
@@ -60,11 +49,6 @@ namespace AdzukiSoft.ALPS
             return NameKeys.TryGetValue(kind, out var key) ? AlpsStrings.Tr(key) : kind.ToString();
         }
 
-        public static string GetDescription(AlpsEffectKind kind)
-        {
-            return DescriptionKeys.TryGetValue(kind, out var key) ? AlpsStrings.Tr(key) : string.Empty;
-        }
-
         public static string GetParitySuffix(AlpsParity parity)
         {
             switch (parity)
@@ -73,11 +57,6 @@ namespace AdzukiSoft.ALPS
                 case AlpsParity.Odd: return AlpsStrings.Tr("effect.parity.odd");
                 default: return string.Empty;
             }
-        }
-
-        public static string GetTitle(AlpsEffectKind kind, AlpsParity parity)
-        {
-            return GetName(kind) + GetParitySuffix(parity);
         }
     }
 }
