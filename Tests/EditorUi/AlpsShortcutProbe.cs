@@ -15,9 +15,9 @@ namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
     /// Finds out what Unity's shortcut manager does with the keys of the ALPS Timeline's
-    /// shortcuts (T, B, V, Space and Backspace) while a text field of the window has the focus:
-    /// it presses them through the system's input queue, as the keyboard does, into the tracked
-    /// user's name field and into the tempo box, and then presses T and V with the timeline
+    /// shortcuts (T, B, V, Space and Backspace) while a text field has the focus: it presses
+    /// them through the system's input queue, as the keyboard does, into the tracked user's name
+    /// field on the cards in Unity's Inspector and into the window's tempo box, and then presses T and V with the timeline
     /// focused, which tap a note and pick a tool when the keys reach the shortcuts at all. Keys
     /// are sent only while the editor is the window in front: it waits for a click on the
     /// editor's window for a minute and a half, and sends none if the editor is behind another
@@ -67,6 +67,7 @@ namespace AdzukiSoft.ALPS.Tests
         private static readonly Queue<Action> Steps = new Queue<Action>();
         private static readonly StringBuilder Report = new StringBuilder();
         private static AlpsSequencerWindow _window;
+        private static EditorWindow _inspector;
         private static AlpsSequencerSample _sample;
         private static Func<bool> _until;
         private static double _untilDeadline;
@@ -102,6 +103,7 @@ namespace AdzukiSoft.ALPS.Tests
             _window.followTimeline = false;
             _window.position = new Rect(60, 60, 1400, 900);
             _window.State.Tool = AlpsSequencerTool.Note;
+            _inspector = AlpsCardsHost.OpenInspector(new Rect(1480, 60, 420, 900));
             Steps.Clear();
             Wait(30);
             Do(() =>
@@ -110,7 +112,6 @@ namespace AdzukiSoft.ALPS.Tests
                 _window.State.Select(new[] { note.id });
                 _window.Seek(AlpsTempoMap.SecondsAt(_window.Document.Sequence, 6.0));
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
                 _window.Focus();
             });
             Wait(15);
@@ -125,12 +126,12 @@ namespace AdzukiSoft.ALPS.Tests
             });
             Do(() =>
             {
-                _window.Focus();
+                _inspector.Focus();
                 Line("focused window " + EditorWindow.focusedWindow + ", editor in front " + EditorIsInFront());
                 Field("alps-seq-insp-user").Q(className: TextField.inputUssClassName).Focus();
             });
             Wait(10);
-            Do(() => Line("typing into the user name; focused element " + _window.rootVisualElement.panel.focusController.focusedElement + ", typing " + _window.View.TypingInText()));
+            Do(() => Line("typing into the user name in the Inspector; focused element " + _inspector.rootVisualElement.panel.focusController.focusedElement + ", focused window " + EditorWindow.focusedWindow));
             foreach (var key in new[] { T, B, V, Space, T, Backspace })
             {
                 Press(key);
@@ -147,6 +148,7 @@ namespace AdzukiSoft.ALPS.Tests
             // The tempo box, typed into after a double click on its marker.
             Do(() =>
             {
+                _window.Focus();
                 _window.View.Focus();
                 _window.View.TempoMarkers.BeginEditBpm(0);
             });
@@ -190,7 +192,7 @@ namespace AdzukiSoft.ALPS.Tests
 
         private static TextField Field(string name)
         {
-            return _window.rootVisualElement.Q<TextField>(name);
+            return _window.rootVisualElement.Q<TextField>(name) ?? _inspector.rootVisualElement.Q<TextField>(name);
         }
 
         /// <summary>
@@ -233,6 +235,7 @@ namespace AdzukiSoft.ALPS.Tests
             var path = Path.GetFullPath(Path.Combine(Application.dataPath, "..", "TestResults~", "shortcut-probe.txt"));
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             File.WriteAllText(path, Report.ToString());
+            _inspector.Close();
             _window.Close();
             _sample.Dispose();
         }

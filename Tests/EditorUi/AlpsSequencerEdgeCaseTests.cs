@@ -29,6 +29,7 @@ namespace AdzukiSoft.ALPS.Tests
         private AlpsLanguage _language;
         private AlpsSequencerSample _sample;
         private AlpsSequencerWindow _window;
+        private AlpsCardsHost _cards;
 
         [SetUp]
         public void SetUp()
@@ -41,6 +42,11 @@ namespace AdzukiSoft.ALPS.Tests
         [TearDown]
         public void TearDown()
         {
+            if (_cards != null)
+            {
+                _cards.Close();
+            }
+
             if (_window != null)
             {
                 _window.Close();
@@ -65,6 +71,7 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             _window.View.Refresh();
+            _cards = AlpsCardsHost.Open(_window);
             yield return null;
             Undo.ClearAll();
         }
@@ -81,11 +88,12 @@ namespace AdzukiSoft.ALPS.Tests
 
         private AlpsSequence Sequence => _window.Document.Sequence;
 
-        private AlpsSequencerInspector Inspector => _window.View.Inspector;
+        private AlpsSequencerInspector Inspector => _cards.Cards;
 
+        /// <summary>The element named <paramref name="name"/> on the cards, or else in the window.</summary>
         private T Field<T>(string name) where T : VisualElement
         {
-            var field = _window.rootVisualElement.Q<T>(name);
+            var field = _cards.Q<T>(name) ?? _window.rootVisualElement.Q<T>(name);
             Assert.IsNotNull(field, "The window shows " + name + ".");
             return field;
         }
@@ -98,7 +106,7 @@ namespace AdzukiSoft.ALPS.Tests
             yield return null;
         }
 
-        private void Send(EventType type, Vector2 position, int button = 0)
+        private void Send(EventType type, Vector2 position, int button = 0, EditorWindow to = null)
         {
             var system = new Event { type = type, mousePosition = position, button = button, clickCount = 1 };
             EventBase evt;
@@ -117,7 +125,7 @@ namespace AdzukiSoft.ALPS.Tests
 
             using (evt)
             {
-                _window.rootVisualElement.panel.visualTree.SendEvent(evt);
+                (to != null ? to : _window).rootVisualElement.panel.visualTree.SendEvent(evt);
             }
         }
 
@@ -408,8 +416,8 @@ namespace AdzukiSoft.ALPS.Tests
 
             var card = Field<AlpsEffectCard>("alps-seq-card-effect-brightness");
             var trash = card.Q(className: "alps-card__actions").Children().First(child => child.tooltip == AlpsStrings.Tr("common.delete"));
-            Send(EventType.MouseDown, trash.worldBound.center, 1);
-            Send(EventType.MouseUp, trash.worldBound.center, 1);
+            Send(EventType.MouseDown, trash.worldBound.center, 1, _cards);
+            Send(EventType.MouseUp, trash.worldBound.center, 1, _cards);
             yield return null;
             Assert.IsNotNull(Sequence.FindNote(id), "Only the left button deletes.");
         }
@@ -622,7 +630,7 @@ namespace AdzukiSoft.ALPS.Tests
             yield return null;
             yield return null;
 
-            // A build of the pane puts new cards in it.
+            // A build of the cards puts new cards in them.
             var shown = Inspector.Content.childCount > 0 ? Inspector.Content[0] : null;
             var builds = 0;
             void Look()
@@ -647,7 +655,7 @@ namespace AdzukiSoft.ALPS.Tests
                 Look();
             }
 
-            Assert.AreEqual(during, builds, "The pane waits while the sweep goes on.");
+            Assert.AreEqual(during, builds, "The cards wait while the sweep goes on.");
             Send(EventType.MouseUp, LanePoint(AlpsEffectKind.Brightness, 4.5));
             for (var i = 0; i < 10; i++)
             {

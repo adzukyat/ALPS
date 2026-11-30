@@ -32,6 +32,9 @@ namespace AdzukiSoft.ALPS.Tests
         private AlpsSequencerSample _sample;
         private AlpsSequencerWindow _window;
 
+        /// <summary>Where the pointer events go: the window, or the Inspector of its cards.</summary>
+        private EditorWindow _target;
+
         [SetUp]
         public void SetUp()
         {
@@ -123,7 +126,7 @@ namespace AdzukiSoft.ALPS.Tests
                 : PointerMoveEvent.GetPooled(system);
             using (evt)
             {
-                _window.rootVisualElement.panel.visualTree.SendEvent(evt);
+                (_target != null ? _target : _window).rootVisualElement.panel.visualTree.SendEvent(evt);
             }
         }
 
@@ -147,7 +150,7 @@ namespace AdzukiSoft.ALPS.Tests
                 moves.Start();
                 Send(EventType.MouseDrag, point(i));
                 moves.Stop();
-                RepaintNow?.Invoke(_window, null);
+                RepaintNow?.Invoke(_target != null ? _target : _window, null);
                 painted.Stop();
             }
 
@@ -241,17 +244,20 @@ namespace AdzukiSoft.ALPS.Tests
             yield return null;
             report.AppendLine($"sweep a range     {sweep.x,8:0.00} {sweep.y,8:0.00}");
 
-            // A slider of the inspector, the level of the note.
+            // A slider of the cards in the Inspector, the level of the note.
             _window.State.Select(new[] { id });
             _window.View.Refresh();
-            _window.View.Inspector.Rebuild();
+            var cards = AlpsCardsHost.Open(_window);
+            _target = cards;
             yield return null;
             yield return null;
-            var slider = _window.rootVisualElement.Q("alps-seq-insp-level").Q<AlpsSliderTrack>();
+            var slider = cards.Q<VisualElement>("alps-seq-insp-level").Q<AlpsSliderTrack>();
             var bounds = slider.worldBound;
             Send(EventType.MouseDown, new Vector2(bounds.xMin + bounds.width * 0.5f, bounds.center.y));
             var level = Time(i => new Vector2(bounds.xMin + bounds.width * (i % 2 == 0 ? 0.4f : 0.6f), bounds.center.y));
             Send(EventType.MouseUp, new Vector2(bounds.xMin + bounds.width * 0.5f, bounds.center.y));
+            _target = null;
+            cards.Close();
             yield return null;
             report.AppendLine($"drag a slider     {level.x,8:0.00} {level.y,8:0.00}");
         }

@@ -16,9 +16,10 @@ namespace AdzukiSoft.ALPS.Tests
     /// <summary>
     /// The ALPS Timeline window through play mode: the director then plays a copy of its
     /// Timeline without the show track, which play mode deletes when it ends, so the window keeps
-    /// showing the show, offers to make none and edits nothing; and when play mode ends it is on
-    /// the same show, with the note selected, the scroll and the playhead as they were. Explicit,
-    /// since it enters play mode.
+    /// showing the show, offers to make none and edits nothing, and Unity's Inspector shows the
+    /// cards of its selection read only; and when play mode ends it is on the same show, with the
+    /// note selected, the scroll and the playhead as they were, and the cards take edits again.
+    /// Explicit, since it enters play mode.
     /// </summary>
     [Explicit]
     public class AlpsSequencerPlayModeTests
@@ -77,6 +78,7 @@ namespace AdzukiSoft.ALPS.Tests
                 editing.View.Refresh();
                 editing.View.ScrollTo(5f, 0f);
                 editing.Seek(AlpsTempoMap.SecondsAt(editing.Document.Sequence, 4.5));
+                AlpsCardsHost.OpenInspector(new Rect(1460, 40, 420, 800));
                 yield return null;
                 SessionState.SetInt(Key + "Note", note);
                 SessionState.SetFloat(Key + "Scroll", editing.View.ScrollBeat);
@@ -107,6 +109,12 @@ namespace AdzukiSoft.ALPS.Tests
 
             var after = playing.Document != null ? playing.Document.Sequence.notes.Count : -1;
             var created = played != null && AlpsShowTrack.Find(played) != null;
+            var selectedInPlay = Selection.activeObject == playing.SelectionObject;
+            var cardsInPlay = AlpsCardsHost.CardsIn(Inspector());
+            var cardsShown = cardsInPlay != null && cardsInPlay.Q("alps-seq-card-clip") != null;
+            var cardsSeen = "inspector " + Inspector() + ", cards " + (cardsInPlay != null ? string.Join(",", cardsInPlay.Children().Select(c => c.name)) : "none")
+                            + ", live " + AlpsSequencerInspector.Of(playing).Count + ", selection " + Selection.activeObject + ", window selection " + playing.State.Selection.Count;
+            var readOnlyCards = cardsInPlay != null && !cardsInPlay.enabledInHierarchy;
             yield return new ExitPlayMode();
 
             for (var i = 0; i < 10; i++)
@@ -115,8 +123,15 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             var window = Resources.FindObjectsOfTypeAll<AlpsSequencerWindow>().FirstOrDefault();
+            var inspector = Inspector();
             try
             {
+                Assert.IsTrue(selectedInPlay, "The window's selection stays the editor's in play mode.");
+                Assert.IsTrue(cardsShown, "The Inspector shows its cards in play mode: " + cardsSeen);
+                Assert.IsTrue(readOnlyCards, "Which take no edit.");
+                var cards = AlpsCardsHost.CardsIn(inspector);
+                Assert.IsTrue(cards != null && cards.enabledInHierarchy && cards.Q("alps-seq-card-clip") != null, "After play mode the cards take edits again.");
+
                 Assert.IsTrue(copied, "In play mode the director plays a copy of its Timeline without the show track.");
                 Assert.IsTrue(shown, "The window keeps showing the show.");
                 Assert.IsFalse(offered, "It offers no show to make on the copy play mode deletes.");
@@ -136,6 +151,11 @@ namespace AdzukiSoft.ALPS.Tests
             }
             finally
             {
+                if (inspector != null)
+                {
+                    inspector.Close();
+                }
+
                 if (window != null)
                 {
                     window.Close();
@@ -148,6 +168,12 @@ namespace AdzukiSoft.ALPS.Tests
                 AssetDatabase.DeleteAsset(Folder);
                 AssetDatabase.DeleteAsset(AlpsShowSetup.GeneratedFolder);
             }
+        }
+
+        private static EditorWindow Inspector()
+        {
+            var type = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.InspectorWindow");
+            return Resources.FindObjectsOfTypeAll(type).OfType<EditorWindow>().FirstOrDefault();
         }
     }
 }

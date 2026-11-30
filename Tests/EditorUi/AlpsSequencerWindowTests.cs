@@ -150,7 +150,9 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             Assert.Greater(Lanes.worldBound.width, 100f, "The lanes are laid out.");
-            Assert.IsNotNull(_window.View.InspectorPane, "The inspector's place is there.");
+            Assert.IsNull(_window.rootVisualElement.Q("alps-seq-inspector-content"), "The cards are in Unity's Inspector, not in the window.");
+            Assert.AreEqual(_window.rootVisualElement.worldBound.xMax, _window.rootVisualElement.Q("alps-seq-vscroll").worldBound.xMax, 1f,
+                "The timeline takes the whole width, its scroll bar at the window's right edge.");
             Assert.IsTrue(_window.rootVisualElement.Query<Label>().ToList().Any(l => l.text == AlpsStrings.Tr("seq.ruler")));
         }
 

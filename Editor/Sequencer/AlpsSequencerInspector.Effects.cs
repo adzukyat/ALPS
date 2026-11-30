@@ -81,7 +81,7 @@ namespace AdzukiSoft.ALPS.Editor
 
                 Change("Paste ALPS Effect", scope, (s, targets) => targets.ForEach(note => note.effect = new AlpsNoteEffect(clip.effect)));
             };
-            card.DeleteRequested += () => _view.Edit("Delete ALPS Notes", s =>
+            card.DeleteRequested += () => _view?.Edit("Delete ALPS Notes", s =>
             {
                 var removed = false;
                 foreach (var id in scope.ids)
@@ -139,19 +139,25 @@ namespace AdzukiSoft.ALPS.Editor
         /// value at the first and last fixture (S) or of the odd and even ones (偶奇), with the two
         /// flags that switch between them.
         /// </summary>
-        private VisualElement Spread(string label, string name, Scope scope, Func<AlpsNote, AlpsSpreadValue> pick, Vector2 limit, string unit, string format)
+        private VisualElement Spread(string label, string name, Scope scope, Func<AlpsNote, AlpsSpreadValue> pick, Vector2 limit, string unit, string format,
+            Func<Vector2, float[]> snaps)
         {
             var notes = scope.Notes(Sequence);
             var shown = pick(notes[0]);
             var modeMixed = notes.Any(note => pick(note).mode != shown.mode);
             var undoName = "Set ALPS " + name;
 
-            var row = new VisualElement { name = "alps-seq-insp-" + name.ToLowerInvariant().Replace(' ', '-') };
+            // One slider and the flags beside it, or a label and the two ends with the flags.
+            var ends = shown.mode != AlpsSpreadMode.Same ? Row(label) : null;
+            var row = ends ?? new VisualElement();
+            var controls = ends != null ? ends.Controls : row;
+            row.name = "alps-seq-insp-" + name.ToLowerInvariant().Replace(' ', '-');
             row.AddToClassList("alps-animatable__row");
             row.AddToClassList("alps-seq-insp__spread");
             if (shown.mode == AlpsSpreadMode.Same)
             {
-                var slider = Slider(label, limit, unit, format, scope, undoName, note => pick(note).value, (note, value) => pick(note).value = value);
+                row.AddToClassList("alps-seq-insp__spread--slider");
+                var slider = Slider(label, limit, unit, format, snaps, scope, undoName, note => pick(note).value, (note, value) => pick(note).value = value);
                 slider.AddToClassList("alps-animatable__field");
                 row.Add(slider);
             }
@@ -160,22 +166,19 @@ namespace AdzukiSoft.ALPS.Editor
                 var words = shown.mode == AlpsSpreadMode.Spread
                     ? new[] { "seq.insp.spread.first", "seq.insp.spread.last" }
                     : new[] { "seq.insp.spread.odd", "seq.insp.spread.even" };
-                var text = new Label(label);
-                text.AddToClassList("alps-row__label");
-                row.Add(text);
-                row.Add(Unit(AlpsStrings.Tr(words[0])));
+                controls.Add(Unit(AlpsStrings.Tr(words[0])));
                 var first = Number(unit, format, limit.x, limit.y, scope, undoName, note => pick(note).first, (note, value) => pick(note).first = value);
                 first.name = "alps-seq-insp-spread-first";
-                row.Add(first);
-                row.Add(Unit(AlpsStrings.Tr(words[1])));
+                controls.Add(first);
+                controls.Add(Unit(AlpsStrings.Tr(words[1])));
                 var second = Number(unit, format, limit.x, limit.y, scope, undoName, note => pick(note).second, (note, value) => pick(note).second = value);
                 second.name = "alps-seq-insp-spread-second";
-                row.Add(second);
-                row.Add(Grow());
+                controls.Add(second);
+                controls.Add(Grow());
             }
 
-            row.Add(SpreadFlag("S", AlpsStrings.Tr("seq.insp.spread.s.tip"), AlpsSpreadMode.Spread, modeMixed, shown.mode, scope, pick, undoName));
-            row.Add(SpreadFlag(AlpsStrings.Tr("seq.insp.spread.oddEven"), AlpsStrings.Tr("seq.insp.spread.oddEven.tip"), AlpsSpreadMode.OddEven, modeMixed, shown.mode, scope, pick, undoName));
+            controls.Add(SpreadFlag("S", AlpsStrings.Tr("seq.insp.spread.s.tip"), AlpsSpreadMode.Spread, modeMixed, shown.mode, scope, pick, undoName));
+            controls.Add(SpreadFlag(AlpsStrings.Tr("seq.insp.spread.oddEven"), AlpsStrings.Tr("seq.insp.spread.oddEven.tip"), AlpsSpreadMode.OddEven, modeMixed, shown.mode, scope, pick, undoName));
             return row;
         }
 
@@ -238,9 +241,9 @@ namespace AdzukiSoft.ALPS.Editor
             {
                 var circle = motion == AlpsMoveMotion.Circle;
                 body.Add(Spread(AlpsStrings.Tr(circle ? "effect.move.centerPan" : "seq.insp.move.pan"), "Pan", scope, note => note.effect.pan,
-                    new Vector2(-180f, 180f), "°", "0.#"));
+                    new Vector2(-180f, 180f), "°", "0.#", AlpsSequencerSnaps.Angles));
                 body.Add(Spread(AlpsStrings.Tr(circle ? "effect.move.centerTilt" : "seq.insp.move.tilt"), "Tilt", scope, note => note.effect.tilt,
-                    new Vector2(-90f, 90f), "°", "0.#"));
+                    new Vector2(-90f, 90f), "°", "0.#", AlpsSequencerSnaps.Angles));
             }
 
             switch (motion)
@@ -250,10 +253,10 @@ namespace AdzukiSoft.ALPS.Editor
                     // The amounts spread like pan and tilt, and a negative one swings the other way
                     // first, so odd and even fixtures can cross. The "±" stays on the one slider.
                     var panSwing = Spread(AlpsStrings.Tr("seq.insp.move.panSwing"), "Pan Swing", scope, note => note.effect.panSwing,
-                        new Vector2(-120f, 120f), "°", "0.#");
+                        new Vector2(-120f, 120f), "°", "0.#", AlpsSequencerSnaps.Angles);
                     body.Add(effect.panSwing.mode == AlpsSpreadMode.Same ? PlusMinus(panSwing) : panSwing);
                     var tiltSwing = Spread(AlpsStrings.Tr("seq.insp.move.tiltSwing"), "Tilt Swing", scope, note => note.effect.tiltSwing,
-                        new Vector2(-60f, 60f), "°", "0.#");
+                        new Vector2(-60f, 60f), "°", "0.#", AlpsSequencerSnaps.Angles);
                     body.Add(effect.tiltSwing.mode == AlpsSpreadMode.Same ? PlusMinus(tiltSwing) : tiltSwing);
                     var blackout = Toggle(AlpsStrings.Tr("effect.move.blackoutReturn"), scope, "Set ALPS Blackout On Return",
                         note => note.effect.blackoutOnReturn, (note, value) => note.effect.blackoutOnReturn = value);
@@ -276,7 +279,7 @@ namespace AdzukiSoft.ALPS.Editor
                 }
                 case AlpsMoveMotion.Circle:
                 {
-                    body.Add(Slider(AlpsStrings.Tr("common.radius"), new Vector2(0f, 60f), "°", "0.#", scope, "Set ALPS Circle",
+                    body.Add(Slider(AlpsStrings.Tr("common.radius"), new Vector2(0f, 60f), "°", "0.#", AlpsSequencerSnaps.Angles, scope, "Set ALPS Circle",
                         note => note.effect.circleRadius, (note, value) => note.effect.circleRadius = value));
                     var aspect = Row(AlpsStrings.Tr("effect.move.aspect"));
                     aspect.Add(Number(string.Empty, "0.##", 0.1f, 4f, scope, "Set ALPS Circle",
@@ -289,9 +292,9 @@ namespace AdzukiSoft.ALPS.Editor
                 }
                 case AlpsMoveMotion.Random:
                 {
-                    body.Add(PlusMinus(Slider(AlpsStrings.Tr("seq.insp.move.panRange"), new Vector2(0f, 120f), "°", "0.#", scope, "Set ALPS Random Move",
+                    body.Add(PlusMinus(Slider(AlpsStrings.Tr("seq.insp.move.panRange"), new Vector2(0f, 120f), "°", "0.#", AlpsSequencerSnaps.Angles, scope, "Set ALPS Random Move",
                         note => note.effect.randomPan, (note, value) => note.effect.randomPan = value)));
-                    body.Add(PlusMinus(Slider(AlpsStrings.Tr("seq.insp.move.tiltRange"), new Vector2(0f, 60f), "°", "0.#", scope, "Set ALPS Random Move",
+                    body.Add(PlusMinus(Slider(AlpsStrings.Tr("seq.insp.move.tiltRange"), new Vector2(0f, 60f), "°", "0.#", AlpsSequencerSnaps.Angles, scope, "Set ALPS Random Move",
                         note => note.effect.randomTilt, (note, value) => note.effect.randomTilt = value)));
                     body.Add(Seed(scope));
                     body.Add(Hint(AlpsStrings.Tr("seq.insp.move.random.hint")));
@@ -324,7 +327,7 @@ namespace AdzukiSoft.ALPS.Editor
                 scope, "Set ALPS Brightness Motion", note => (int)note.effect.brightnessMotion, (note, value) => note.effect.brightnessMotion = (AlpsBrightnessMotion)value, TwoFades);
             tabs.name = "alps-seq-insp-motion";
             body.Add(tabs);
-            body.Add(Spread(AlpsStrings.Tr("seq.insp.dim.level"), "Level", scope, note => note.effect.level, new Vector2(0f, 200f), "%", "0"));
+            body.Add(Spread(AlpsStrings.Tr("seq.insp.dim.level"), "Level", scope, note => note.effect.level, new Vector2(0f, 200f), "%", "0", AlpsSequencerSnaps.Level));
             var lights = AlpsStrings.Tr("unit.light");
             switch (motion)
             {
@@ -332,7 +335,8 @@ namespace AdzukiSoft.ALPS.Editor
                     // The return level shows only for notes with fades: without them a light is just on.
                     if (notes.Any(HasFade))
                     {
-                        body.Add(Spread(AlpsStrings.Tr("seq.insp.dim.returnLevel"), "Return Level", scope, note => note.effect.returnLevel, new Vector2(0f, 200f), "%", "0"));
+                        body.Add(Spread(AlpsStrings.Tr("seq.insp.dim.returnLevel"), "Return Level", scope, note => note.effect.returnLevel, new Vector2(0f, 200f), "%", "0",
+                            AlpsSequencerSnaps.Level));
                         body.Add(Hint(AlpsStrings.Tr("seq.insp.dim.on.hint")));
                     }
                     else
@@ -374,8 +378,8 @@ namespace AdzukiSoft.ALPS.Editor
             var shownJson = Json(working);
             var last = shownJson;
             var palette = new AlpsColorPalette(AlpsStrings.Tr("seq.insp.color.palette"), working,
-                () => _paletteSelection.TryGetValue("color", out var index) ? index : 0,
-                index => _paletteSelection["color"] = index) { name = "alps-seq-insp-palette" };
+                () => _memory.paletteSelection.TryGetValue("color", out var index) ? index : 0,
+                index => _memory.paletteSelection["color"] = index) { name = "alps-seq-insp-palette" };
 
             // An empty palette plays white (the sanitizer fills it), so the last colour stays.
             palette.MinimumStops = 1;
@@ -446,7 +450,7 @@ namespace AdzukiSoft.ALPS.Editor
 
             try
             {
-                _view.Edit(undoName, sequence =>
+                _view?.Edit(undoName, sequence =>
                 {
                     var notes = scope.Notes(sequence);
                     if (notes.Count == 0)
@@ -479,12 +483,13 @@ namespace AdzukiSoft.ALPS.Editor
             var limit = new Vector2(2f, 60f);
             if (motion != AlpsConeMotion.Random)
             {
-                body.Add(Spread(AlpsStrings.Tr("common.width"), "Width", scope, note => note.effect.width, limit, "°", "0.#"));
+                body.Add(Spread(AlpsStrings.Tr("common.width"), "Width", scope, note => note.effect.width, limit, "°", "0.#", AlpsSequencerSnaps.Angles));
             }
 
             if (motion == AlpsConeMotion.Sway)
             {
-                body.Add(Spread(AlpsStrings.Tr("seq.insp.cone.returnWidth"), "Return Width", scope, note => note.effect.returnWidth, limit, "°", "0.#"));
+                body.Add(Spread(AlpsStrings.Tr("seq.insp.cone.returnWidth"), "Return Width", scope, note => note.effect.returnWidth, limit, "°", "0.#",
+                    AlpsSequencerSnaps.Angles));
                 body.Add(Hint(AlpsStrings.Tr("seq.insp.cone.sway.hint")));
             }
             else if (motion == AlpsConeMotion.Random)
@@ -504,13 +509,13 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void FlickerBody(VisualElement body, Scope scope)
         {
-            var speed = Slider(AlpsStrings.Tr("common.speed"), new Vector2(0f, 30f), string.Empty, "0.#", scope, "Set ALPS Flicker",
+            var speed = Slider(AlpsStrings.Tr("common.speed"), new Vector2(0f, 30f), string.Empty, "0.#", AlpsSequencerSnaps.FlickerSpeed, scope, "Set ALPS Flicker",
                 note => note.effect.flickerSpeed, (note, value) => note.effect.flickerSpeed = Mathf.Max(0f, value));
             speed.AllowAboveLimit = true;
             body.Add(speed);
-            body.Add(Slider(AlpsStrings.Tr("effect.flicker.strength"), new Vector2(0f, 100f), "%", "0", scope, "Set ALPS Flicker",
+            body.Add(Slider(AlpsStrings.Tr("effect.flicker.strength"), new Vector2(0f, 100f), "%", "0", AlpsSequencerSnaps.Quarters, scope, "Set ALPS Flicker",
                 note => note.effect.flickerStrength * 100f, (note, value) => note.effect.flickerStrength = Mathf.Clamp01(value / 100f)));
-            var stagger = Slider(AlpsStrings.Tr("effect.fixtureStagger"), new Vector2(0f, 2f), string.Empty, "0.##", scope, "Set ALPS Flicker",
+            var stagger = Slider(AlpsStrings.Tr("effect.fixtureStagger"), new Vector2(0f, 2f), string.Empty, "0.##", AlpsSequencerSnaps.Halves, scope, "Set ALPS Flicker",
                 note => note.effect.flickerFixtureStagger, (note, value) => note.effect.flickerFixtureStagger = Mathf.Max(0f, value));
             stagger.AllowAboveLimit = true;
             body.Add(stagger);
@@ -524,10 +529,10 @@ namespace AdzukiSoft.ALPS.Editor
             var shownJson = Json(working);
             var last = shownJson;
             var palette = new AlpsGoboPalette(AlpsStrings.Tr("seq.insp.gobo.palette"), working,
-                () => _paletteSelection.TryGetValue("gobo", out var index) ? index : 0,
-                index => _paletteSelection["gobo"] = index,
-                () => _goboPickerOpen,
-                open => _goboPickerOpen = open) { name = "alps-seq-insp-gobos" };
+                () => _memory.paletteSelection.TryGetValue("gobo", out var index) ? index : 0,
+                index => _memory.paletteSelection["gobo"] = index,
+                () => _memory.goboPickerOpen,
+                open => _memory.goboPickerOpen = open) { name = "alps-seq-insp-gobos" };
             palette.MinimumStops = 1;
             palette.SetMixed(notes.Skip(1).Any(note => Json(note.effect.gobos) != shownJson));
             palette.Changed += () =>
@@ -565,9 +570,8 @@ namespace AdzukiSoft.ALPS.Editor
             Bind(rotation, scope, "Set ALPS Gobo Rotation", note => note.effect.goboRotationBeats, (note, value) => note.effect.goboRotationBeats = Mathf.Max(0f, value));
             body.Add(rotation);
 
-            var stagger = Slider(AlpsStrings.Tr("effect.fixtureStagger"), new Vector2(0f, 360f), "°", "0", scope, "Set ALPS Gobo Stagger",
+            var stagger = Slider(AlpsStrings.Tr("effect.fixtureStagger"), new Vector2(0f, 360f), "°", "0", AlpsSequencerSnaps.Angles, scope, "Set ALPS Gobo Stagger",
                 note => note.effect.goboFixtureStaggerDegrees, (note, value) => note.effect.goboFixtureStaggerDegrees = value);
-            stagger.Snaps = AlpsSnapPoints.Angles(stagger.Limit);
             stagger.AllowAboveLimit = true;
             body.Add(stagger);
             body.Add(Hint(AlpsStrings.Tr("seq.insp.gobo.hint")));
@@ -575,12 +579,14 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void LaserBody(VisualElement body, Scope scope)
         {
-            var flatness = Spread(AlpsStrings.Tr("effect.laser.flatness"), "Laser Flatness", scope, note => note.effect.laserFlatness, new Vector2(0f, 100f), "%", "0");
+            var flatness = Spread(AlpsStrings.Tr("effect.laser.flatness"), "Laser Flatness", scope, note => note.effect.laserFlatness, new Vector2(0f, 100f), "%", "0",
+                AlpsSequencerSnaps.Half);
             flatness.tooltip = AlpsStrings.Tr("effect.laser.flatness.tip");
             body.Add(flatness);
             body.Add(Spread(AlpsStrings.Tr("effect.laser.beams"), "Laser Beams", scope, note => note.effect.laserBeams,
-                new Vector2(AlpsShowPlayer.LaserMinBeams, AlpsShowPlayer.LaserMaxBeams), string.Empty, "0"));
-            body.Add(Spread(AlpsStrings.Tr("effect.laser.thickness"), "Laser Thickness", scope, note => note.effect.laserThickness, new Vector2(0f, 100f), "%", "0"));
+                new Vector2(AlpsShowPlayer.LaserMinBeams, AlpsShowPlayer.LaserMaxBeams), string.Empty, "0", AlpsSequencerSnaps.LaserBeams));
+            body.Add(Spread(AlpsStrings.Tr("effect.laser.thickness"), "Laser Thickness", scope, note => note.effect.laserThickness, new Vector2(0f, 100f), "%", "0",
+                AlpsSequencerSnaps.Quarters));
 
             var rotation = new AlpsStepper(AlpsStrings.Tr("effect.gobo.rotationSpeed"), AlpsStrings.Tr("unit.beats"), 1f, AlpsStrings.Tr("effect.gobo.perTurn"))
             {
@@ -591,6 +597,57 @@ namespace AdzukiSoft.ALPS.Editor
             Bind(rotation, scope, "Set ALPS Laser Spin", note => note.effect.laserSpinBeats, (note, value) => note.effect.laserSpinBeats = Mathf.Max(0f, value));
             body.Add(rotation);
             body.Add(Hint(AlpsStrings.Tr("seq.insp.laser.hint")));
+        }
+    }
+
+    /// <summary>
+    /// The points the sliders of the ALPS Timeline's cards catch on while dragged, by what they
+    /// set: whole turns of 45 degrees (90 or 180 where that crowds the track) for angles, 100%
+    /// for a light's level, quarters for a share, a half for a laser's flatness, round beam
+    /// counts, and round steps for flicker. Every slider of the cards takes one of them.
+    /// </summary>
+    internal static class AlpsSequencerSnaps
+    {
+        /// <summary>Pan, tilt, swings, radius, random ranges, cone widths and stagger in degrees.</summary>
+        public static float[] Angles(Vector2 limit)
+        {
+            return AlpsSnapPoints.Angles(limit);
+        }
+
+        /// <summary>A level up to 200%: full, where the light is as the fixture made it.</summary>
+        public static float[] Level(Vector2 limit)
+        {
+            return AlpsSnapPoints.Multiples(limit, 100f);
+        }
+
+        /// <summary>A share from 0 to 100%: a quarter, a half, three quarters.</summary>
+        public static float[] Quarters(Vector2 limit)
+        {
+            return AlpsSnapPoints.Multiples(limit, 25f);
+        }
+
+        /// <summary>A laser's flatness: halfway between a round cone and a fan.</summary>
+        public static float[] Half(Vector2 limit)
+        {
+            return AlpsSnapPoints.Multiples(limit, 50f);
+        }
+
+        /// <summary>A laser's beams: 8, 16, 32 and 64.</summary>
+        public static float[] LaserBeams(Vector2 limit)
+        {
+            return new[] { 8f, 16f, 32f, 64f };
+        }
+
+        /// <summary>Flicker's speed: every 10.</summary>
+        public static float[] FlickerSpeed(Vector2 limit)
+        {
+            return AlpsSnapPoints.Multiples(limit, 10f);
+        }
+
+        /// <summary>Flicker's stagger between fixtures: every half.</summary>
+        public static float[] Halves(Vector2 limit)
+        {
+            return AlpsSnapPoints.Multiples(limit, 0.5f);
         }
     }
 }

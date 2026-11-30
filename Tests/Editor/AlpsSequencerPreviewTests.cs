@@ -29,6 +29,8 @@ namespace AdzukiSoft.ALPS.Tests
 
         private AlpsLanguage _language;
         private AlpsSequencerWindow _window;
+        private CardsWindow _cards;
+        private UnityEditor.Editor _cardsEditor;
         private PlayableDirector _director;
         private AlpsContainer _stage;
         private AlpsContainer _side;
@@ -48,6 +50,16 @@ namespace AdzukiSoft.ALPS.Tests
         public void TearDown()
         {
             AlpsSequencerMenu.Intercept = null;
+            if (_cards != null)
+            {
+                _cards.Close();
+            }
+
+            if (_cardsEditor != null)
+            {
+                Object.DestroyImmediate(_cardsEditor);
+            }
+
             if (_window != null)
             {
                 _window.Close();
@@ -189,9 +201,25 @@ namespace AdzukiSoft.ALPS.Tests
 
         private T Field<T>(string name) where T : VisualElement
         {
-            var field = _window.rootVisualElement.Q<T>(name);
-            Assert.IsNotNull(field, "The window shows " + name + ".");
+            var field = (_cards != null ? _cards.rootVisualElement.Q<T>(name) : null) ?? _window.rootVisualElement.Q<T>(name);
+            Assert.IsNotNull(field, "The window or the Inspector shows " + name + ".");
             return field;
+        }
+
+        /// <summary>The cards of the window's selection as Unity's Inspector shows them: its selection object's editor, in a window of its own.</summary>
+        private void OpenCards()
+        {
+            _cardsEditor = UnityEditor.Editor.CreateEditor(_window.SelectionObject);
+            _cards = ScriptableObject.CreateInstance<CardsWindow>();
+            _cards.ShowUtility();
+            _cards.position = new Rect(1560f, 40f, 497f, 1100f);
+            var scroll = new ScrollView();
+            scroll.Add(_cardsEditor.CreateInspectorGUI());
+            _cards.rootVisualElement.Add(scroll);
+        }
+
+        private sealed class CardsWindow : EditorWindow
+        {
         }
 
         // --- Tests ---
@@ -220,10 +248,11 @@ namespace AdzukiSoft.ALPS.Tests
             var id = Sequence.notes.Single(n => n.kind == AlpsEffectKind.Brightness).id;
             Assert.AreEqual(100f, BrightnessAt(3.0, StageFixture), Tolerance);
 
-            // The note just drawn is selected, so the inspector shows it.
-            _window.View.Inspector.Rebuild();
+            // The note just drawn is selected, so the Inspector shows it.
+            Assert.AreSame(_window.SelectionObject, Selection.activeObject, "The window's selection is the editor's.");
+            OpenCards();
             yield return null;
-            _window.rootVisualElement.Q("alps-seq-insp-level").Q<AlpsValueSlider>().value = 40f;
+            Field<VisualElement>("alps-seq-insp-level").Q<AlpsValueSlider>().value = 40f;
             Assert.AreEqual(40f, Sequence.FindNote(id).effect.level.value, 1e-4f);
             Assert.AreEqual(40f, BrightnessAt(3.0, StageFixture), Tolerance, "The level typed in the inspector reaches the lights.");
 

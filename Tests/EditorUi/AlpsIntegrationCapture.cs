@@ -89,13 +89,12 @@ namespace AdzukiSoft.ALPS.Tests
                 });
             }
 
-            // A note selected, so the inspector shows it, and moved through the window: the lights follow.
+            // A note selected, so Unity's Inspector shows its cards, and moved through the window: the lights follow.
             Do(() =>
             {
                 var swing = _sample.Sequence.notes.First(n => n.kind == AlpsEffectKind.Move && n.effect.moveMotion == AlpsMoveMotion.Swing);
                 _window.State.Select(new[] { swing.id });
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
                 _window.Seek(AlpsTempoMap.SecondsAt(_sample.Sequence, 2.0));
             });
             Wait(40);

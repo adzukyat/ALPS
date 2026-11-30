@@ -15,19 +15,23 @@ using UnityEngine.UIElements;
 namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
-    /// Looks at the second part of the ALPS timeline the way a person does: the inspector for
-    /// every effect kind and motion, a selection of several notes, a group, the reference audio
-    /// lane with a waveform made in code and one read from an mp3, tempo markers; then checks
-    /// that the reference audio plays along with the director and reaches the audio output,
-    /// that a key typed into a text field of the window does not fire its shortcut, and that the
-    /// window comes back after a domain reload and lets go of a scene that closes. PNGs go to
-    /// TestResults~/sequencer2. Run like <see cref="AlpsSequencerCapture"/>, with
+    /// Looks at the second part of the ALPS timeline the way a person does: the cards in a real
+    /// Inspector window beside it for every effect kind and motion, in a narrow Inspector too, a
+    /// selection of several notes, a group, the reference audio lane with a waveform made in code
+    /// and one read from an mp3, tempo markers; then checks that the reference audio plays along
+    /// with the director and reaches the audio output, that a key typed into a text field of the
+    /// cards does not fire the window's shortcut, and that the window and its cards come back after
+    /// a domain reload, lets go of a scene that closes, and shows the cards read only in play mode.
+    /// PNGs go to TestResults~/sequencer2, the window's as name.png and the Inspector's as
+    /// name-inspector.png. Run like <see cref="AlpsSequencerCapture"/>, with
     /// <c>-executeMethod AdzukiSoft.ALPS.Tests.AlpsSequencerInspectorCapture.CaptureAndExit</c>.
     /// </summary>
     public static class AlpsSequencerInspectorCapture
     {
         private const int Width = 1500;
         private const int Height = 1060;
+        private const int InspectorWidth = 420;
+        private const int NarrowWidth = 290;
         private const string ResumeKey = "AdzukiSoft.ALPS.Tests.InspectorCapture.Resume";
         private const string NotesKey = "AdzukiSoft.ALPS.Tests.InspectorCapture.Notes";
         private const string SelectionKey = "AdzukiSoft.ALPS.Tests.InspectorCapture.Selection";
@@ -37,6 +41,7 @@ namespace AdzukiSoft.ALPS.Tests
         private static readonly Queue<Action> Steps = new Queue<Action>();
         private static int _wait;
         private static AlpsSequencerWindow _window;
+        private static EditorWindow _inspector;
         private static AlpsSequencerSample _sample;
         private static string _folder;
         private static int _probe;
@@ -58,6 +63,7 @@ namespace AdzukiSoft.ALPS.Tests
 
             _window = AlpsSequencerWindow.Open(_sample.director);
             _window.position = new Rect(40, 20, Width, Height);
+            OpenInspector();
             Steps.Clear();
             Wait(40);
 
@@ -118,6 +124,16 @@ namespace AdzukiSoft.ALPS.Tests
             Shot("35-gobo", AlpsEffectKind.Gobo, n => n.effect.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(2), new AlpsGoboStop(5) });
             Shot("36-laser", AlpsEffectKind.Laser, n => n.effect.laserBeams = AlpsSpreadValue.OddEven(8f, 16f));
 
+            // --- A narrow Inspector, docked beside the scene ---
+            Do(() => _inspector.position = new Rect(1560, 20, NarrowWidth, Height));
+            Shot("36b-narrow-move", AlpsEffectKind.Move, n =>
+            {
+                n.effect.moveMotion = AlpsMoveMotion.Swing;
+                n.effect.panSwing = AlpsSpreadValue.OddEven(-55f, 55f);
+            });
+            Shot("36c-narrow-color", AlpsEffectKind.Color, n => n.effect.colorMotion = AlpsColorMotion.Flow);
+            Do(() => _inspector.position = new Rect(1560, 20, InspectorWidth, Height));
+
             // --- Several notes, a group ---
             Do(() =>
             {
@@ -127,7 +143,6 @@ namespace AdzukiSoft.ALPS.Tests
                 var chase = s.notes.First(n => n.kind == AlpsEffectKind.Brightness && n.effect.brightnessMotion == AlpsBrightnessMotion.Chase && n.track != _probe);
                 _window.State.Select(new[] { swing.id, fan.id, chase.id });
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
             });
             Wait(12);
             Do(() => Save("37-multi"));
@@ -136,7 +151,6 @@ namespace AdzukiSoft.ALPS.Tests
                 var s = _sample.Sequence;
                 _window.State.Select(s.MembersOf(s.groups[0].id).Select(n => n.id));
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
             });
             Wait(12);
             Do(() => Save("38-group"));
@@ -153,13 +167,12 @@ namespace AdzukiSoft.ALPS.Tests
                 _window.State.Select(new[] { plain.id, repeating.id });
                 _window.State.SetRow(_probe, AlpsEffectKind.Brightness);
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
                 _window.View.ScrollTo(44f, 0f);
             });
             Wait(12);
             Do(() =>
             {
-                var length = _window.rootVisualElement.Q<AlpsStepper>("alps-seq-insp-length");
+                var length = Cards()?.Q<AlpsStepper>("alps-seq-insp-length");
                 Report("the Length of a plain note and a repeating one shows a dash", length != null && length.showMixedValue);
                 Save("39-mixed-length");
             });
@@ -175,7 +188,6 @@ namespace AdzukiSoft.ALPS.Tests
                 s.firstBeatSeconds = 1f;
                 _window.State.Select(new[] { early });
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
                 _window.View.ScrollTo(-6f, 0f);
             });
             Wait(12);
@@ -274,7 +286,7 @@ namespace AdzukiSoft.ALPS.Tests
             Wait(15);
             Do(() => Report("stopping the director stops the audio", !AlpsReferenceAudio.Playing));
 
-            // --- A key typed into a text field is not a shortcut ---
+            // --- A key typed into a text field of the cards is not a shortcut ---
             Do(() =>
             {
                 var s = _sample.Sequence;
@@ -283,25 +295,25 @@ namespace AdzukiSoft.ALPS.Tests
                 _window.State.Select(new[] { note.id });
                 _window.State.SetRow(_probe, AlpsEffectKind.Move);
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
-                _window.Focus();
+                _inspector.Focus();
             });
             Wait(10);
             Do(() =>
             {
                 _count = _sample.Sequence.notes.Count;
-                var field = _window.rootVisualElement.Q<TextField>("alps-seq-insp-user");
+                var field = Cards()?.Q<TextField>("alps-seq-insp-user");
                 field?.Q(className: TextField.inputUssClassName)?.Focus();
-                Report("the user name field takes the focus", _window.View.TypingInText());
-                _window.SendEvent(Event.KeyboardEvent("t"));
-                _window.SendEvent(new Event { type = EventType.KeyDown, character = 't', keyCode = KeyCode.None });
+                Report("the user name field in the Inspector takes the focus", field != null && _inspector.rootVisualElement.panel.focusController.focusedElement != null);
+                _inspector.SendEvent(Event.KeyboardEvent("t"));
+                _inspector.SendEvent(new Event { type = EventType.KeyDown, character = 't', keyCode = KeyCode.None });
             });
             Wait(5);
             Do(() =>
             {
-                var field = _window.rootVisualElement.Q<TextField>("alps-seq-insp-user");
+                var field = Cards()?.Q<TextField>("alps-seq-insp-user");
                 Report("T typed into it taps no note (" + _sample.Sequence.notes.Count + " notes, was " + _count + "; the field reads \"" + (field != null ? field.text : "?") + "\")",
                     _sample.Sequence.notes.Count == _count);
+                _window.Focus();
                 _window.View.Focus();
                 _window.SendEvent(Event.KeyboardEvent("t"));
             });
@@ -368,12 +380,12 @@ namespace AdzukiSoft.ALPS.Tests
             _window = AlpsSequencerWindow.Open(director);
             _window.followTimeline = false;
             _window.position = new Rect(40, 20, Width, Height);
+            _inspector = FindInspector() ?? OpenInspector();
             Wait(20);
             Do(() =>
             {
                 _window.State.Select(new[] { _window.Document.Sequence.notes.First(n => n.kind == AlpsEffectKind.Move).id });
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
                 _window.Seek(AlpsTempoMap.SecondsAt(_window.Document.Sequence, 4.5));
             });
             Wait(15);
@@ -391,11 +403,14 @@ namespace AdzukiSoft.ALPS.Tests
             Do(() =>
             {
                 _window = Resources.FindObjectsOfTypeAll<AlpsSequencerWindow>().FirstOrDefault();
+                _inspector = FindInspector();
                 var notice = _window != null ? _window.rootVisualElement.Q("alps-seq-play-mode") : null;
                 Report("in play mode the window shows the show", _window != null && _window.View != null);
                 Report("and says it is only shown", notice != null && notice.style.display.value == DisplayStyle.Flex);
                 _window?.View?.Refresh();
             });
+            Wait(10);
+            Do(() => Report("the Inspector shows the cards, read only", Cards() != null && Cards().Q("alps-seq-card-clip") != null && !Cards().enabledInHierarchy));
             Wait(10);
             Do(() => Save("53-play-mode"));
             Do(() =>
@@ -413,10 +428,12 @@ namespace AdzukiSoft.ALPS.Tests
             {
                 SessionState.EraseString(PlayKey);
                 _window = Resources.FindObjectsOfTypeAll<AlpsSequencerWindow>().FirstOrDefault();
+                _inspector = FindInspector();
                 Report("after play mode the window edits the show again", _window != null && _window.View != null && _window.Document != null && !_window.Document.ReadOnly);
                 _window?.View?.Refresh();
             });
             Wait(10);
+            Do(() => Report("and its cards take edits again", Cards() != null && Cards().enabledInHierarchy));
             Do(() => Save("54-after-play-mode"));
             Do(() =>
             {
@@ -466,8 +483,12 @@ namespace AdzukiSoft.ALPS.Tests
                 Report("the window is there after the domain reload", _window != null);
                 Report("on the same show", _window != null && _window.Document != null && _window.Document.Sequence.notes.Count == SessionState.GetInt(NotesKey, -1));
                 Report("with the same notes selected", _window != null && _window.State.SelectionKey() == SessionState.GetString(SelectionKey, "?"));
+                _inspector = FindInspector();
+                Report("its selection is still the editor's", _window != null && Selection.activeObject == _window.SelectionObject);
                 _window?.View?.Refresh();
             });
+            Wait(15);
+            Do(() => Report("and the Inspector shows its cards again", Cards() != null && Cards().Q("alps-seq-card-clip") != null));
             Wait(15);
             Do(() => Save("50-after-reload"));
             Do(() => EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single));
@@ -504,7 +525,6 @@ namespace AdzukiSoft.ALPS.Tests
                 _window.State.Select(new[] { note.id });
                 _window.State.SetRow(_probe, kind);
                 _window.View.Refresh();
-                _window.View.Inspector.Rebuild();
             });
             Wait(12);
             Do(() => Save(name));
@@ -530,6 +550,11 @@ namespace AdzukiSoft.ALPS.Tests
             if (_window != null)
             {
                 _window.Repaint();
+            }
+
+            if (_inspector != null)
+            {
+                _inspector.Repaint();
             }
 
             if (_wait > 0)
@@ -563,16 +588,46 @@ namespace AdzukiSoft.ALPS.Tests
             }
         }
 
-        /// <summary>Saves what the window draws, painted once more into a texture of its own (see <see cref="AlpsSequencerCapture"/>).</summary>
+        /// <summary>A real Inspector window beside the ALPS Timeline window, which shows its cards.</summary>
+        private static EditorWindow OpenInspector()
+        {
+            _inspector = AlpsCardsHost.OpenInspector(new Rect(1560, 20, InspectorWidth, Height));
+            return _inspector;
+        }
+
+        private static EditorWindow FindInspector()
+        {
+            var type = typeof(UnityEditor.Editor).Assembly.GetType("UnityEditor.InspectorWindow");
+            return Resources.FindObjectsOfTypeAll(type).OfType<EditorWindow>().FirstOrDefault();
+        }
+
+        /// <summary>The cards the Inspector shows now, or null.</summary>
+        private static AlpsSequencerInspector Cards()
+        {
+            return AlpsCardsHost.CardsIn(_inspector);
+        }
+
+        /// <summary>Saves what the window and the Inspector draw.</summary>
         private static void Save(string name)
         {
-            if (_window == null)
+            Save(_window, name);
+            if (_inspector != null)
+            {
+                _inspector.Repaint();
+                Save(_inspector, name + "-inspector");
+            }
+        }
+
+        /// <summary>Saves what <paramref name="window"/> draws, painted once more into a texture of its own (see <see cref="AlpsSequencerCapture"/>).</summary>
+        private static void Save(EditorWindow window, string name)
+        {
+            if (window == null)
             {
                 return;
             }
 
             const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
-            var panel = _window.rootVisualElement.panel;
+            var panel = window.rootVisualElement.panel;
             var repaint = panel?.GetType().GetMethod("Repaint", Flags, null, new[] { typeof(Event) }, null);
             if (repaint == null)
             {
@@ -581,8 +636,8 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             var scale = EditorGUIUtility.pixelsPerPoint;
-            var width = Mathf.RoundToInt(_window.position.width * scale);
-            var height = Mathf.RoundToInt(_window.position.height * scale);
+            var width = Mathf.RoundToInt(window.position.width * scale);
+            var height = Mathf.RoundToInt(window.position.height * scale);
             var target = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
             target.Create();
             var previous = RenderTexture.active;
@@ -629,6 +684,11 @@ namespace AdzukiSoft.ALPS.Tests
 
         private static void Finish()
         {
+            if (_inspector != null)
+            {
+                _inspector.Close();
+            }
+
             if (_window != null)
             {
                 _window.Close();

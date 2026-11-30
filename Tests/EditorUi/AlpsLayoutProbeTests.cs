@@ -24,7 +24,7 @@ namespace AdzukiSoft.ALPS.Tests
         [UnityTest]
         public IEnumerator Dump_ComputedLayout()
         {
-            // The ALPS Timeline's inspector pane with a note of every kind selected.
+            // The cards of the ALPS Timeline's selection, as Unity's Inspector shows them, with a note of every kind selected.
             var sample = AlpsInspectorFixture.BuildShow("Notes");
             var window = AlpsSequencerWindow.Open(sample.director);
             window.followTimeline = false;
@@ -36,14 +36,14 @@ namespace AdzukiSoft.ALPS.Tests
 
             AlpsInspectorFixture.Select(window, "Notes");
             window.View.Refresh();
-            window.View.Inspector.Rebuild();
+            var cards = AlpsCardsHost.Open(window, 497f, 3200f);
             for (var i = 0; i < 16; i++)
             {
-                window.Repaint();
+                cards.Repaint();
                 yield return null;
             }
 
-            var view = window.View.Inspector.Content;
+            var view = cards.Cards.Content;
             var builder = new StringBuilder();
             builder.Append("type\tclasses\tx\ty\tw\th\tbg\tborder\tbw\tradius\tcolor\tfs\ttext\tbgimg\tpaths\n");
 
@@ -55,6 +55,7 @@ namespace AdzukiSoft.ALPS.Tests
             File.WriteAllText(path, builder.ToString());
             Debug.Log($"[layout-dump] {path}");
 
+            cards.Close();
             window.Close();
             sample.Dispose();
         }

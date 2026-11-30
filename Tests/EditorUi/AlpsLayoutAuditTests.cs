@@ -21,15 +21,26 @@ namespace AdzukiSoft.ALPS.Tests
     public class AlpsLayoutAuditTests
     {
         /// <summary>
-        /// The 476px minimum card width plus two wider
-        /// inspectors. Narrower hosts scroll (see the min-width on .alps-root).
+        /// Widths of the Inspector: about the narrowest Unity's goes, where the cards put their
+        /// labels above their controls, the narrowest where they keep them beside, the one at
+        /// which a card is its 452px (a component's 461px minimum and the 21px Unity pads it
+        /// with), and two wider. The ALPS Timeline's cards lay out at every one of them; the
+        /// container's arrangement scrolls below its minimum (see the min-width on .alps-root),
+        /// so there the narrower ones are measured at 476px.
         /// </summary>
-        private static readonly float[] Widths = { 476f, 720f, 1000f };
+        private static readonly float[] Widths = { 280f, 352f, CardWidth, 720f, 1000f };
+
+        /// <summary>The Inspector's width at which a card body is 452px wide.</summary>
+        private const float CardWidth = 482f;
+
+        /// <summary>The narrowest the container's arrangement lays out without scrolling.</summary>
+        private const float ArrangementMinimum = 476f;
 
         /// <summary>
-        /// The inspectors measured: the ALPS Timeline's pane with a note of every kind selected
-        /// at their widest, with one note, and with a track, then the container once per group
-        /// of rows its shapes show. The rectangle's rows are the grid's without the column count.
+        /// The inspectors measured: the cards of the ALPS Timeline's selection, in an Inspector of
+        /// their own, with a note of every kind selected at their widest, with one note, and with
+        /// a track, then the container once per group of rows its shapes show. The rectangle's
+        /// rows are the grid's without the column count.
         /// </summary>
         private static readonly string[] Views = { "Notes", "Note", "Track", "Line", "Circle", "Polygon", "Grid" };
 
@@ -44,7 +55,7 @@ namespace AdzukiSoft.ALPS.Tests
             }
         }
 
-        /// <summary>The views of the ALPS Timeline, whose inspector pane has a width of its own whatever the window's.</summary>
+        /// <summary>The views of the ALPS Timeline's cards, shown by the Inspector for its selection.</summary>
         private static bool IsTimelinePane(string view)
         {
             return view == "Notes" || view == "Note" || view == "Track";
@@ -60,44 +71,62 @@ namespace AdzukiSoft.ALPS.Tests
 
         private static readonly List<AlpsSequencerSample> Samples = new List<AlpsSequencerSample>();
 
+        /// <summary>The ALPS Timeline window whose cards are measured, and the view it was opened for.</summary>
+        private static AlpsSequencerWindow _timeline;
+        private static string _timelineView;
+
         private static IEnumerator Measure(float width, System.Action<VisualElement> assert, string viewName = "Notes")
         {
-            var key = IsTimelinePane(viewName)
-                ? viewName
-                : viewName + "@" + width.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            if (!IsTimelinePane(viewName))
+            {
+                width = Mathf.Max(width, ArrangementMinimum);
+            }
+
+            var key = viewName + "@" + width.ToString(System.Globalization.CultureInfo.InvariantCulture);
             if ((!Measured.TryGetValue(key, out var measured) || measured.Window == null) && IsTimelinePane(viewName))
             {
-                // Another view's window takes the pane's place while this one is measured.
-                foreach (var other in Measured.Where(pair => IsTimelinePane(pair.Key)).ToList())
+                // One show at a time: another view's window and its Inspectors make room.
+                if (_timelineView != viewName || _timeline == null)
                 {
-                    if (other.Value.Window != null)
+                    foreach (var other in Measured.Where(pair => IsTimelinePane(pair.Key.Split('@')[0])).ToList())
                     {
-                        other.Value.Window.Close();
+                        if (other.Value.Window != null)
+                        {
+                            other.Value.Window.Close();
+                        }
+
+                        Measured.Remove(other.Key);
                     }
 
-                    Measured.Remove(other.Key);
+                    if (_timeline != null)
+                    {
+                        _timeline.Close();
+                    }
+
+                    var sample = AlpsInspectorFixture.BuildShow(viewName);
+                    Samples.Add(sample);
+                    _timeline = AlpsSequencerWindow.Open(sample.director);
+                    _timelineView = viewName;
+                    _timeline.followTimeline = false;
+                    _timeline.position = new Rect(0f, 0f, 1400f, 900f);
+                    for (var i = 0; i < 6; i++)
+                    {
+                        yield return null;
+                    }
+
+                    AlpsInspectorFixture.Select(_timeline, viewName);
+                    _timeline.View.Refresh();
                 }
 
-                var sample = AlpsInspectorFixture.BuildShow(viewName);
-                Samples.Add(sample);
-                var window = AlpsSequencerWindow.Open(sample.director);
-                window.followTimeline = false;
-                window.position = new Rect(0f, 0f, 1400f, 3200f);
-                for (var i = 0; i < 6; i++)
-                {
-                    yield return null;
-                }
-
-                AlpsInspectorFixture.Select(window, viewName);
-                window.View.Refresh();
-                window.View.Inspector.Rebuild();
+                // A tall Inspector, so vertical flex-shrink never masks a real defect.
+                var cards = AlpsCardsHost.Open(_timeline, width, 3200f);
                 for (var i = 0; i < 16; i++)
                 {
-                    window.Repaint();
+                    cards.Repaint();
                     yield return null;
                 }
 
-                measured = (window, window.View.Inspector.Content);
+                measured = (cards, cards.Cards.Content);
                 Measured[key] = measured;
             }
             else if (!Measured.TryGetValue(key, out measured) || measured.Window == null)
@@ -141,6 +170,13 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             Measured.Clear();
+            if (_timeline != null)
+            {
+                _timeline.Close();
+                _timeline = null;
+            }
+
+            _timelineView = null;
             foreach (var sample in Samples)
             {
                 sample.Dispose();
@@ -402,13 +438,13 @@ namespace AdzukiSoft.ALPS.Tests
                 ("alps-add__thumb", -1f, 26f),
             };
 
-            // The pane with every kind selected shows the palette and the cards, the one with a
+            // The cards of every kind selected show the palette and the cards, the ones of a
             // single note the catalog of the kinds still to add, so each token is measured
             // where it shows and has to show in one of them.
             var found = new HashSet<string>();
             foreach (var viewName in new[] { "Notes", "Note" })
             {
-                yield return Measure(476f, view => AssertTokens(view, sizes, found), viewName);
+                yield return Measure(CardWidth, view => AssertTokens(view, sizes, found), viewName);
             }
 
             foreach (var (className, _, _) in sizes)

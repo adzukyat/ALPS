@@ -42,11 +42,12 @@ namespace AdzukiSoft.ALPS.Editor
     /// recomputes the cached model and lays the labels out again. The header column holds real
     /// elements (object fields, buttons), rebuilt only when the tracks or their lanes change.
     ///
-    /// Seams for the second part of the window: <see cref="InspectorPane"/> (the right hand
-    /// inspector), <see cref="AboveTracksHeader"/> and <see cref="AboveTracksCanvas"/> (lanes
-    /// above the tracks, such as the reference audio), <see cref="RulerOverlay"/> (markers on the
-    /// ruler) and the mapping between beats and pixels (<see cref="BeatToX"/>, <see cref="XToBeat"/>,
-    /// <see cref="ViewChanged"/>).
+    /// Seams for the second part of the window: <see cref="AboveTracksHeader"/> and
+    /// <see cref="AboveTracksCanvas"/> (lanes above the tracks, such as the reference audio),
+    /// <see cref="RulerOverlay"/> (markers on the ruler) and the mapping between beats and pixels
+    /// (<see cref="BeatToX"/>, <see cref="XToBeat"/>, <see cref="ViewChanged"/>). The selection's
+    /// cards are in Unity's Inspector (<see cref="AlpsSequencerInspector"/>), told to rebuild
+    /// after every refresh.
     /// </summary>
     public sealed partial class AlpsSequencerView : VisualElement
     {
@@ -328,7 +329,7 @@ namespace AdzukiSoft.ALPS.Editor
             zoomGroup.style.marginRight = 0;
             _toolbar.Add(zoomGroup);
 
-            // --- Timeline and inspector side by side ---
+            // --- Timeline ---
             var main = new VisualElement();
             main.AddToClassList("alps-seq__main");
             Add(main);
@@ -336,12 +337,6 @@ namespace AdzukiSoft.ALPS.Editor
             var timeline = new VisualElement { name = "alps-seq-timeline" };
             timeline.AddToClassList("alps-seq__timeline");
             main.Add(timeline);
-
-            InspectorPane = new VisualElement { name = "alps-seq-inspector" };
-            InspectorPane.AddToClassList("alps-seq__inspector");
-            Inspector = new AlpsSequencerInspector(this, host);
-            InspectorPane.Add(Inspector);
-            main.Add(InspectorPane);
 
             // The ruler and the lanes above the tracks stay put while the tracks scroll.
             var top = new VisualElement();
@@ -455,17 +450,11 @@ namespace AdzukiSoft.ALPS.Editor
             // no edit then either, but still scroll.
             _editControls.AddRange(new VisualElement[]
             {
-                _showPicker, _tools, _play, _bpm, _firstBeat, _grid, _tap, InspectorPane, _headerViewport,
+                _showPicker, _tools, _play, _bpm, _firstBeat, _grid, _tap, _headerViewport,
                 AboveTracksHeader, AboveTracksCanvas, RulerOverlay,
             });
             SyncToolbar();
         }
-
-        /// <summary>The right hand pane, which holds <see cref="Inspector"/>.</summary>
-        public VisualElement InspectorPane { get; }
-
-        /// <summary>The inspector of the selected notes or the track last touched.</summary>
-        public AlpsSequencerInspector Inspector { get; }
 
         /// <summary>The reference audio lane above the tracks, with the first beat marker.</summary>
         public AlpsAudioLane AudioLane { get; }
@@ -619,7 +608,7 @@ namespace AdzukiSoft.ALPS.Editor
             RepaintRows();
             _rulerCanvas.MarkDirtyRepaint();
             ModelChanged?.Invoke();
-            Inspector.RequestRebuild();
+            AlpsSequencerInspector.RequestRebuildOf(_host);
         }
 
         /// <summary>

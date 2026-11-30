@@ -9,17 +9,19 @@ using UnityEngine.UIElements;
 namespace AdzukiSoft.ALPS.Editor
 {
     /// <summary>
-    /// The right hand pane of the ALPS timeline, the inspector: with nothing
-    /// selected the card of the track last touched and the catalog that adds a lane to it; with
-    /// notes selected a notice when there are several, the card of the group they are, the
-    /// clip card (times, fades, lag, repeat), how fixtures are counted, a card per effect kind
-    /// in the selection and the catalog that adds a note of another kind over their stretch.
+    /// The cards of what is selected in an ALPS Timeline window, which Unity's Inspector shows
+    /// for the window's <see cref="AlpsSequencerSelection"/>: with no note selected the card of
+    /// the track last touched and the catalog that adds a lane to it; with notes selected a
+    /// notice when there are several, the card of the group they are, the clip card (times,
+    /// fades, lag, repeat), how fixtures are counted, a card per effect kind in the selection
+    /// and the catalog that adds a note of another kind over their stretch.
     ///
     /// Every control writes only its own value to every selected note, and shows a dash where
-    /// they differ. An edit is one undo step through the view; a
-    /// slider dragged is one step for the whole drag, and the lights follow while it moves. The
-    /// pane is built again after every edit, undo and change of selection, keeping where it was
-    /// scrolled and which cards are folded.
+    /// they differ. An edit is one undo step through the window's view; a slider dragged is one
+    /// step for the whole drag, and the lights follow while it moves. Every live set of cards
+    /// of a window (several Inspectors, locked ones among them) is built again after every
+    /// edit, undo and change of selection, keeping where its Inspector was scrolled and which
+    /// cards are folded; a sweep builds them once, when it ends, and a slider dragged keeps them.
     /// </summary>
     public sealed partial class AlpsSequencerInspector : VisualElement
     {
@@ -29,7 +31,7 @@ namespace AdzukiSoft.ALPS.Editor
             None = 0,
             /// <summary>The notes cover what they now lie over: their start, length or times changed.</summary>
             Resolve = 1,
-            /// <summary>The pane is not built again afterwards, for a control that shows its own result (a palette whose colour picker is open).</summary>
+            /// <summary>The cards are not built again afterwards, for a control that shows its own result (a palette whose colour picker is open).</summary>
             NoRebuild = 2,
         }
 
@@ -66,6 +68,14 @@ namespace AdzukiSoft.ALPS.Editor
             public AlpsNoteEffect effect;
         }
 
+        /// <summary>What the cards of one window remember between builds, whichever Inspector shows them.</summary>
+        private sealed class Memory
+        {
+            public readonly Dictionary<string, bool> folded = new Dictionary<string, bool>();
+            public readonly Dictionary<string, int> paletteSelection = new Dictionary<string, int>();
+            public bool goboPickerOpen;
+        }
+
         private static readonly AlpsEffectKind[] Kinds =
         {
             AlpsEffectKind.Move, AlpsEffectKind.Cone, AlpsEffectKind.Color, AlpsEffectKind.Brightness,
@@ -80,15 +90,24 @@ namespace AdzukiSoft.ALPS.Editor
             "M14 11v6",
         };
 
+        /// <summary>
+        /// Below this width of the cards a label goes above its control, which then has the
+        /// card's whole width: a card is then under 300px wide, where a label column beside a
+        /// stepper, a slider with its flags or a palette's colour leaves them no room.
+        /// </summary>
+        public const float NarrowWidth = 330f;
+
+        public const string NarrowClass = "alps-seq-insp--narrow";
+
         private static EffectClip _effectClip;
 
-        private readonly AlpsSequencerView _view;
-        private readonly IAlpsSequencerHost _host;
-        private readonly ScrollView _scroll;
-        private readonly VisualElement _content;
-        private readonly Dictionary<string, bool> _folded = new Dictionary<string, bool>();
-        private readonly Dictionary<string, int> _paletteSelection = new Dictionary<string, int>();
-        private bool _goboPickerOpen;
+        /// <summary>Every set of cards on a panel now, whichever window and Inspector it belongs to.</summary>
+        private static readonly List<AlpsSequencerInspector> Live = new List<AlpsSequencerInspector>();
+
+        private static readonly Dictionary<int, Memory> Memories = new Dictionary<int, Memory>();
+
+        private readonly AlpsSequencerSelection _selection;
+        private AlpsSequencerState _listening;
         private bool _rebuildPending;
         private int _suppressRebuild;
         private bool _dragging;
@@ -97,35 +116,104 @@ namespace AdzukiSoft.ALPS.Editor
         private List<AlpsNote> _dragNotes;
         private bool _firstCard;
 
-        public AlpsSequencerInspector(AlpsSequencerView view, IAlpsSequencerHost host)
+        /// <summary>Raised after the cards were built again, for what names the selection (the Inspector's header).</summary>
+        public event Action Rebuilt;
+
+        /// <param name="selection">The window's selection object, through which the cards find the window: after a domain reload it may hold it only once the window is back.</param>
+        public AlpsSequencerInspector(AlpsSequencerSelection selection)
         {
-            _view = view;
-            _host = host;
+            _selection = selection;
             name = "alps-seq-inspector-content";
+            AddToClassList("alps-root");
+            AddToClassList("alps-root--component");
             AddToClassList("alps-seq-insp");
-            style.flexGrow = 1f;
-
-            _scroll = new ScrollView(ScrollViewMode.Vertical) { horizontalScrollerVisibility = ScrollerVisibility.Hidden };
-            _scroll.AddToClassList("alps-seq-insp__scroll");
-            Add(_scroll);
-            _content = new VisualElement { name = "alps-seq-inspector-body" };
-            _content.AddToClassList("alps-seq-insp__content");
-            _scroll.Add(_content);
-
-            // The view refreshes after every edit and undo; a selection can also change on its own.
-            if (host.State != null)
+            foreach (var sheetName in new[] { AlpsStyleSheets.Inspector, "AlpsSequencer" })
             {
-                host.State.SelectionChanged += RequestRebuild;
-                RegisterCallback<DetachFromPanelEvent>(_ => host.State.SelectionChanged -= RequestRebuild);
-                RegisterCallback<AttachToPanelEvent>(_ =>
+                var sheet = AlpsStyleSheets.Load(sheetName);
+                if (sheet != null)
                 {
-                    host.State.SelectionChanged -= RequestRebuild;
-                    host.State.SelectionChanged += RequestRebuild;
-                });
+                    styleSheets.Add(sheet);
+                }
+            }
+
+            AlpsInspectorFont.Apply(this);
+
+            // In a narrow Inspector a label goes above its control (AlpsSequencer.uss).
+            RegisterCallback<GeometryChangedEvent>(evt => EnableInClassList(NarrowClass, evt.newRect.width < NarrowWidth));
+
+            // The window refreshes every set of cards after an edit and an undo; a selection can
+            // also change on its own. Only cards on a panel listen, so an Inspector that went
+            // leaves nothing behind.
+            RegisterCallback<AttachToPanelEvent>(_ =>
+            {
+                if (!Live.Contains(this))
+                {
+                    Live.Add(this);
+                }
+
+                Listen();
+            });
+            RegisterCallback<DetachFromPanelEvent>(_ =>
+            {
+                Live.Remove(this);
+                if (_listening != null)
+                {
+                    _listening.SelectionChanged -= RequestRebuild;
+                    _listening = null;
+                }
+
+                // An Inspector that goes in the middle of a drag keeps what was dragged.
+                EndDrag();
+            });
+        }
+
+        /// <summary>The window whose selection the cards show, or null while there is none.</summary>
+        public AlpsSequencerWindow Window => _selection != null ? _selection.Window : null;
+
+        private AlpsSequencerWindow _window => Window;
+
+        private IAlpsSequencerHost _host => _window;
+
+        private Memory _memory
+        {
+            get
+            {
+                var key = _window != null ? _window.GetInstanceID() : 0;
+                if (!Memories.TryGetValue(key, out var memory))
+                {
+                    memory = new Memory();
+                    Memories[key] = memory;
+                }
+
+                return memory;
             }
         }
 
-        private AlpsSequence Sequence => _host.Document != null ? _host.Document.Sequence : null;
+        /// <summary>Follows the window's selection, which changes on its own too, once the window is there.</summary>
+        private void Listen()
+        {
+            var state = panel != null ? _host?.State : null;
+            if (state == _listening)
+            {
+                return;
+            }
+
+            if (_listening != null)
+            {
+                _listening.SelectionChanged -= RequestRebuild;
+            }
+
+            _listening = state;
+            if (state != null)
+            {
+                state.SelectionChanged += RequestRebuild;
+            }
+        }
+
+        /// <summary>The window's timeline, through which every edit goes; null while it shows no show.</summary>
+        private AlpsSequencerView _view => _window != null ? _window.View : null;
+
+        private AlpsSequence Sequence => _host != null && _host.Document != null ? _host.Document.Sequence : null;
 
         private AlpsSequencerState State => _host.State;
 
@@ -137,21 +225,99 @@ namespace AdzukiSoft.ALPS.Editor
             _effectClip = null;
         }
 
-        /// <summary>Scrolls the pane so <paramref name="element"/> is in view.</summary>
-        internal void ScrollIntoView(VisualElement element)
+        /// <summary>The cards of <paramref name="host"/>'s selection now on a panel, one per Inspector that shows them.</summary>
+        internal static List<AlpsSequencerInspector> Of(IAlpsSequencerHost host)
         {
-            _scroll.ScrollTo(element);
+            return Live.Where(cards => cards.Window != null && ReferenceEquals(cards.Window, host)).ToList();
         }
 
-        /// <summary>Whether a slider of the pane is being dragged, the edit it makes still open.</summary>
+        /// <summary>Asks every set of cards of <paramref name="host"/> to be built again soon.</summary>
+        internal static void RequestRebuildOf(IAlpsSequencerHost host)
+        {
+            foreach (var cards in Of(host))
+            {
+                cards.RequestRebuild();
+            }
+        }
+
+        /// <summary>Lets go of every slider of <paramref name="host"/>'s cards without a step, as after an undo in the middle of a drag.</summary>
+        internal static void AbortDragsOf(IAlpsSequencerHost host)
+        {
+            foreach (var cards in Of(host))
+            {
+                cards.AbortDrag();
+            }
+        }
+
+        /// <summary>Whether a slider of <paramref name="host"/>'s cards is being dragged.</summary>
+        internal static bool AnyDragging(IAlpsSequencerHost host)
+        {
+            return Of(host).Any(cards => cards._dragging);
+        }
+
+        /// <summary>Scrolls the Inspector so <paramref name="element"/> is in view.</summary>
+        internal void ScrollIntoView(VisualElement element)
+        {
+            GetFirstAncestorOfType<ScrollView>()?.ScrollTo(element);
+        }
+
+        /// <summary>Whether a slider of these cards is being dragged, the edit it makes still open.</summary>
         internal bool Dragging => _dragging;
 
-        /// <summary>The column the cards are laid out in, inside the pane's scroll view. The layout audit measures it.</summary>
-        internal VisualElement Content => _content;
+        /// <summary>The column the cards are laid out in. The layout audit measures it.</summary>
+        internal VisualElement Content => this;
+
+        // --- What the cards stand for ---
+
+        /// <summary>
+        /// What the window's selection is called in the Inspector's header: the kind and count
+        /// of the selected notes, or the track last touched, and below it the window and its
+        /// director. <paramref name="kind"/> is the kind every selected note shares, if they do.
+        /// </summary>
+        public static string Heading(AlpsSequencerWindow window, out string subtitle, out AlpsEffectKind? kind)
+        {
+            kind = null;
+            subtitle = AlpsStrings.Tr("seq.window.title");
+            var document = window != null ? window.Document : null;
+            if (document == null || document.Sequence == null)
+            {
+                return AlpsStrings.Tr("seq.window.title");
+            }
+
+            if (window.Director != null)
+            {
+                subtitle = AlpsStrings.Tr("seq.proxy.subtitle", window.Director.name);
+            }
+
+            var sequence = document.Sequence;
+            var notes = window.State.SelectedNotes(sequence);
+            if (notes.Count > 0)
+            {
+                var kinds = notes.Select(note => note.kind).Distinct().ToList();
+                if (kinds.Count > 1)
+                {
+                    return AlpsStrings.Tr("seq.proxy.clips", notes.Count);
+                }
+
+                kind = kinds[0];
+                var kindName = AlpsSequencerView.KindName(kinds[0]);
+                return notes.Count == 1 ? AlpsStrings.Tr("seq.proxy.clip", kindName) : AlpsStrings.Tr("seq.proxy.kindClips", notes.Count, kindName);
+            }
+
+            var row = window.State.ActiveRow;
+            var track = row.IsSet ? sequence.FindTrack(row.track) : null;
+            if (track != null)
+            {
+                var target = document.TargetOf(track);
+                return AlpsStrings.Tr("seq.proxy.track", target != null ? target.name : AlpsStrings.Tr("seq.insp.track.noTarget"));
+            }
+
+            return AlpsStrings.Tr("seq.window.title");
+        }
 
         // --- Building ---
 
-        /// <summary>Builds the pane again soon, once for any number of requests in a frame.</summary>
+        /// <summary>Builds the cards again soon, once for any number of requests in a frame.</summary>
         public void RequestRebuild()
         {
             if (_suppressRebuild > 0 || _rebuildPending)
@@ -164,8 +330,8 @@ namespace AdzukiSoft.ALPS.Editor
             {
                 _rebuildPending = false;
 
-                // A slider dragged keeps its pane, and a sweep builds it once for what it ends on.
-                if (_dragging || _view.Sweeping)
+                // A slider dragged keeps its cards, and a sweep builds them once for what it ends on.
+                if (_dragging || (_view != null && _view.Sweeping))
                 {
                     RequestRebuild();
                     return;
@@ -175,14 +341,16 @@ namespace AdzukiSoft.ALPS.Editor
             });
         }
 
-        /// <summary>Builds the pane for the selection and the row last touched, now.</summary>
+        /// <summary>Builds the cards for the selection and the row last touched, now.</summary>
         public void Rebuild()
         {
             _rebuildPending = false;
-            var offset = _scroll.scrollOffset;
-            _content.Clear();
+            Listen();
+            var scroll = GetFirstAncestorOfType<ScrollView>();
+            var offset = scroll != null ? scroll.scrollOffset : Vector2.zero;
+            Clear();
             _firstCard = true;
-            var sequence = Sequence;
+            var sequence = _view != null ? Sequence : null;
             if (sequence != null)
             {
                 var notes = State.SelectedNotes(sequence);
@@ -200,18 +368,27 @@ namespace AdzukiSoft.ALPS.Editor
                 }
             }
 
-            if (_content.childCount == 0)
+            if (childCount == 0)
             {
-                var hint = new Label(AlpsStrings.Tr("seq.inspector.hint"));
+                var hint = new Label(AlpsStrings.Tr("seq.inspector.hint")) { name = "alps-seq-insp-hint" };
                 hint.AddToClassList("alps-seq-insp__empty");
-                _content.Add(hint);
+                Add(hint);
+            }
+
+            // A show only shown (play mode) takes no edit.
+            var readOnly = _host?.Document != null && _host.Document.ReadOnly;
+            if (enabledSelf == readOnly)
+            {
+                SetEnabled(!readOnly);
             }
 
             // The new content is laid out before the offset can be given back.
-            if (offset.y > 0f)
+            if (scroll != null && offset.y > 0f)
             {
-                _scroll.schedule.Execute(() => _scroll.scrollOffset = offset);
+                scroll.schedule.Execute(() => scroll.scrollOffset = offset);
             }
+
+            Rebuilt?.Invoke();
         }
 
         // --- Edits ---
@@ -239,6 +416,12 @@ namespace AdzukiSoft.ALPS.Editor
                 }
 
                 return true;
+            }
+
+            var view = _view;
+            if (view == null)
+            {
+                return;
             }
 
             if (_dragging)
@@ -270,7 +453,7 @@ namespace AdzukiSoft.ALPS.Editor
                 }
 
                 _dragChanged = true;
-                _view.PreviewEdit(scope != null ? notes : null);
+                view.PreviewEdit(scope != null ? notes : null);
                 return;
             }
 
@@ -282,7 +465,7 @@ namespace AdzukiSoft.ALPS.Editor
 
             try
             {
-                _view.Edit(undoName, Edit);
+                view.Edit(undoName, Edit);
             }
             finally
             {
@@ -332,7 +515,7 @@ namespace AdzukiSoft.ALPS.Editor
         private void BeginDrag(string undoName)
         {
             EndDrag();
-            if (!_view.BeginDragEdit(undoName))
+            if (_view == null || !_view.BeginDragEdit(undoName))
             {
                 return;
             }
@@ -360,7 +543,7 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             _dragging = false;
-            _view.EndDragEdit(_dragChanged);
+            _view?.EndDragEdit(_dragChanged);
         }
 
         // --- Binding controls to the notes ---
@@ -435,10 +618,15 @@ namespace AdzukiSoft.ALPS.Editor
             return field;
         }
 
-        private AlpsValueSlider Slider(string label, Vector2 limit, string unit, string format, Scope scope, string undoName,
+        /// <summary>
+        /// A slider bound to the notes, whose drag catches on <paramref name="snaps"/> (the
+        /// points for its limits, one of <see cref="AlpsSequencerSnaps"/>); a typed value is
+        /// taken as it is.
+        /// </summary>
+        private AlpsValueSlider Slider(string label, Vector2 limit, string unit, string format, Func<Vector2, float[]> snaps, Scope scope, string undoName,
             Func<AlpsNote, float> get, Action<AlpsNote, float> set, ChangeFlags flags = ChangeFlags.None)
         {
-            var slider = new AlpsValueSlider(label, limit, unit, format);
+            var slider = new AlpsValueSlider(label, limit, unit, format) { Snaps = snaps(limit) };
             Bind(slider, scope, undoName, get, set, flags);
             Continuous(slider, undoName);
             return slider;
@@ -478,16 +666,38 @@ namespace AdzukiSoft.ALPS.Editor
             return Bind(tabs, scope, undoName, get, set, ChangeFlags.None, after);
         }
 
-        /// <summary>A row of a label and controls of its own.</summary>
-        private static VisualElement Row(string label, string tooltip = null)
+        /// <summary>
+        /// A row of a label and controls of its own. What <see cref="Add"/> adds goes beside the
+        /// label, into a box of its own that wraps, or below the label in a narrow Inspector.
+        /// </summary>
+        private sealed class LabelledRow : VisualElement
         {
-            var row = new VisualElement { tooltip = tooltip };
-            row.AddToClassList("alps-row");
-            row.AddToClassList("alps-seq-insp__row");
-            var text = new Label(label ?? string.Empty);
-            text.AddToClassList("alps-row__label");
-            row.Add(text);
-            return row;
+            public LabelledRow(string label)
+            {
+                AddToClassList("alps-row");
+                AddToClassList("alps-seq-insp__row");
+                var text = new Label(label ?? string.Empty);
+                text.AddToClassList("alps-row__label");
+                base.Add(text);
+                Controls = new VisualElement();
+                Controls.AddToClassList("alps-seq-insp__controls");
+                base.Add(Controls);
+            }
+
+            /// <summary>The box of the row's controls.</summary>
+            public VisualElement Controls { get; }
+
+            /// <summary>Adds a control beside the label.</summary>
+            public new void Add(VisualElement control)
+            {
+                Controls.Add(control);
+            }
+        }
+
+        /// <summary>A row of a label and controls of its own.</summary>
+        private static LabelledRow Row(string label, string tooltip = null)
+        {
+            return new LabelledRow(label) { tooltip = tooltip };
         }
 
         /// <summary>A word between the controls of a row.</summary>
@@ -532,13 +742,13 @@ namespace AdzukiSoft.ALPS.Editor
                 _firstCard = false;
             }
 
-            if (_folded.TryGetValue(key, out var folded) && folded)
+            if (_memory.folded.TryGetValue(key, out var folded) && folded)
             {
                 card.Expanded = false;
             }
 
-            card.ExpandedChanged += expanded => _folded[key] = !expanded;
-            _content.Add(card);
+            card.ExpandedChanged += expanded => _memory.folded[key] = !expanded;
+            Add(card);
             return card;
         }
 
@@ -572,7 +782,7 @@ namespace AdzukiSoft.ALPS.Editor
             var divider = new VisualElement();
             divider.AddToClassList("alps-divider");
             divider.AddToClassList("alps-seq-insp__divider");
-            _content.Add(divider);
+            Add(divider);
         }
 
         /// <summary>The add effect catalog: a tile per kind, which <paramref name="pick"/> adds.</summary>
@@ -604,7 +814,7 @@ namespace AdzukiSoft.ALPS.Editor
                 list.Add(item);
             }
 
-            _content.Add(holder);
+            Add(holder);
         }
 
         /// <summary>What an effect kind does, in a sentence for its card and its catalog tile.</summary>
@@ -643,14 +853,14 @@ namespace AdzukiSoft.ALPS.Editor
             var index = sequence.TrackIndex(id);
             var target = _host.Document.TargetOf(track);
             var card = Card("track", AlpsStrings.Tr("seq.insp.track.title"), AlpsStrings.Tr("seq.insp.track.desc"));
-            CardAction(card, AlpsIcons.Trash, AlpsStrings.Tr("seq.menu.deleteTrack"), () => _view.RemoveTrackById(id), true);
+            CardAction(card, AlpsIcons.Trash, AlpsStrings.Tr("seq.menu.deleteTrack"), () => _view?.RemoveTrackById(id), true);
 
             var targetRow = Row(AlpsStrings.Tr("seq.insp.track.target"));
             var field = new ObjectField { objectType = typeof(AlpsTarget), allowSceneObjects = true, name = "alps-seq-insp-target" };
             field.AddToClassList("alps-seq-insp__object");
             field.SetValueWithoutNotify(target);
             field.tooltip = (Path(target) ?? AlpsStrings.Tr("seq.insp.track.noTarget")) + "\n" + AlpsStrings.Tr("seq.track.target.tip");
-            field.RegisterValueChangedCallback(evt => _view.SetTargetById(id, evt.newValue as AlpsTarget));
+            field.RegisterValueChangedCallback(evt => _view?.SetTargetById(id, evt.newValue as AlpsTarget));
             targetRow.Add(field);
             card.Body.Add(targetRow);
 
@@ -672,11 +882,11 @@ namespace AdzukiSoft.ALPS.Editor
 
             var order = Row(AlpsStrings.Tr("seq.insp.track.order"), AlpsStrings.Tr("seq.insp.track.order.tip"));
             order.Add(Unit(AlpsStrings.Tr("seq.insp.track.place", index + 1, sequence.tracks.Count)));
-            order.Add(TextButton(AlpsStrings.Tr("seq.insp.track.up"), () => _view.MoveTrack(id, index - 1), index > 0));
-            order.Add(TextButton(AlpsStrings.Tr("seq.insp.track.down"), () => _view.MoveTrack(id, index + 1), index < sequence.tracks.Count - 1));
+            order.Add(TextButton(AlpsStrings.Tr("seq.insp.track.up"), () => _view?.MoveTrack(id, index - 1), index > 0));
+            order.Add(TextButton(AlpsStrings.Tr("seq.insp.track.down"), () => _view?.MoveTrack(id, index + 1), index < sequence.tracks.Count - 1));
             card.Body.Add(order);
 
-            Catalog(Kinds.Where(kind => !track.HasLane(kind) && Offers(kind, target)), kind => _view.AddLane(id, kind));
+            Catalog(Kinds.Where(kind => !track.HasLane(kind) && Offers(kind, target)), kind => _view?.AddLane(id, kind));
         }
 
         private static VisualElement KindTag(AlpsEffectKind kind)
@@ -712,7 +922,7 @@ namespace AdzukiSoft.ALPS.Editor
                 };
                 notice.AddToClassList("alps-multi-notice");
                 notice.AddToClassList("alps-seq-insp__notice");
-                _content.Add(notice);
+                Add(notice);
             }
 
             var start = notes.Min(note => note.start);
@@ -749,7 +959,7 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>The catalog under a selection: a note of another kind over the selected stretch, counted as the shown note counts.</summary>
         private void AddNoteOver(int trackId, AlpsEffectKind kind, float start, float end, int shownId)
         {
-            _view.Edit("Add ALPS Note", sequence =>
+            _view?.Edit("Add ALPS Note", sequence =>
             {
                 var track = sequence.FindTrack(trackId);
                 if (track == null)
@@ -836,7 +1046,7 @@ namespace AdzukiSoft.ALPS.Editor
             card.Body.Add(times);
 
             var ungroup = Row(string.Empty);
-            ungroup.Add(TextButton(AlpsStrings.Tr("seq.insp.group.ungroup"), () => _view.Edit("Ungroup ALPS Notes", s => State.Ungroup(s, new[] { groupId }))));
+            ungroup.Add(TextButton(AlpsStrings.Tr("seq.insp.group.ungroup"), () => _view?.Edit("Ungroup ALPS Notes", s => State.Ungroup(s, new[] { groupId }))));
             card.Body.Add(ungroup);
         }
 
@@ -849,9 +1059,9 @@ namespace AdzukiSoft.ALPS.Editor
                 ? Path(_host.Document.TargetOf(tracks[0])) ?? AlpsStrings.Tr("seq.insp.clip.noTarget")
                 : AlpsStrings.Tr("seq.insp.clip.tracks", tracks.Count);
             var card = Card("clip", AlpsStrings.Tr("seq.insp.clip.title"), description);
-            CardAction(card, Duplicate, AlpsStrings.Tr("seq.menu.duplicate"), () => _view.DuplicateSelection());
-            CardAction(card, AlpsIcons.Copy, AlpsStrings.Tr("seq.insp.clip.copy"), () => _view.CopySelection());
-            CardAction(card, AlpsIcons.Trash, AlpsStrings.Tr("seq.menu.delete"), () => _view.DeleteSelection(), true);
+            CardAction(card, Duplicate, AlpsStrings.Tr("seq.menu.duplicate"), () => _view?.DuplicateSelection());
+            CardAction(card, AlpsIcons.Copy, AlpsStrings.Tr("seq.insp.clip.copy"), () => _view?.CopySelection());
+            CardAction(card, AlpsIcons.Trash, AlpsStrings.Tr("seq.menu.delete"), () => _view?.DeleteSelection(), true);
             var body = card.Body;
             var grid = Grid;
             var beats = AlpsStrings.Tr("unit.beats");
@@ -1020,8 +1230,8 @@ namespace AdzukiSoft.ALPS.Editor
 
                 var speed = Row(AlpsStrings.Tr("seq.insp.speed"), AlpsStrings.Tr("seq.insp.speed.tip"));
                 speed.name = "alps-seq-insp-speed";
-                speed.Add(TextButton(AlpsStrings.Tr("seq.insp.speed.faster"), () => _view.Edit("Speed ALPS Notes", s => State.SpeedSelection(s, 0.5))));
-                speed.Add(TextButton(AlpsStrings.Tr("seq.insp.speed.slower"), () => _view.Edit("Speed ALPS Notes", s => State.SpeedSelection(s, 2.0))));
+                speed.Add(TextButton(AlpsStrings.Tr("seq.insp.speed.faster"), () => _view?.Edit("Speed ALPS Notes", s => State.SpeedSelection(s, 0.5))));
+                speed.Add(TextButton(AlpsStrings.Tr("seq.insp.speed.slower"), () => _view?.Edit("Speed ALPS Notes", s => State.SpeedSelection(s, 2.0))));
                 body.Add(speed);
             }
         }

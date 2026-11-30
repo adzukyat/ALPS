@@ -39,8 +39,14 @@ namespace AdzukiSoft.ALPS.Editor
     /// What it shows stays right across domain reloads (the director, the selection and the
     /// playhead are serialized), scene changes, the clip or the director being deleted, and undo,
     /// after which the sequence is sanitized and the view rebuilt.
+    ///
+    /// What is selected in it, notes or the track last touched, Unity's Inspector shows through
+    /// <see cref="SelectionObject"/>, which the window makes the editor's selection while it
+    /// has one, as Timeline does with a clip. The editor's selection moving on to anything else
+    /// clears the window's, and an undo or a redo that takes the selection object away or
+    /// brings it back takes the window's selection with it (<see cref="FollowEditorSelection"/>).
     /// </summary>
-    public sealed class AlpsSequencerWindow : EditorWindow, IAlpsSequencerHost
+    public sealed partial class AlpsSequencerWindow : EditorWindow, IAlpsSequencerHost
     {
         public const string MenuPath = AlpsMainMenu.Root + "Timeline";
 
@@ -252,8 +258,11 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             state.Tool = AlpsSequencerPrefs.Tool;
+            state.SelectionChanged -= OnStateSelectionChanged;
+            state.SelectionChanged += OnStateSelectionChanged;
+            EnsureSelectionObject();
             Selection.selectionChanged += OnSelectionChanged;
-            Undo.undoRedoPerformed += OnUndoRedo;
+            Undo.undoRedoEvent += OnUndoRedo;
             EditorApplication.update += Tick;
             EditorApplication.hierarchyChanged += OnHierarchyChanged;
             EditorSceneManager.sceneOpened += OnSceneOpened;
@@ -266,7 +275,8 @@ namespace AdzukiSoft.ALPS.Editor
         {
             EditorApplication.playModeStateChanged -= OnPlayModeChanged;
             Selection.selectionChanged -= OnSelectionChanged;
-            Undo.undoRedoPerformed -= OnUndoRedo;
+            Undo.undoRedoEvent -= OnUndoRedo;
+            state.SelectionChanged -= OnStateSelectionChanged;
             EditorApplication.update -= Tick;
             EditorApplication.hierarchyChanged -= OnHierarchyChanged;
             EditorSceneManager.sceneOpened -= OnSceneOpened;
@@ -306,6 +316,7 @@ namespace AdzukiSoft.ALPS.Editor
 
             Bind(director, false);
             _view.ScrollTo(scrollBeat, scrollY);
+            SelectAgain();
         }
 
         // --- Choosing the show ---
@@ -511,6 +522,12 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnSelectionChanged()
         {
+            // An undo or a redo is followed once it is done, knowing which of the two it was.
+            if (!Undo.isProcessing && !_inUndo)
+            {
+                FollowEditorSelection(false, false);
+            }
+
             var selected = Selection.activeGameObject != null ? Selection.activeGameObject.GetComponent<PlayableDirector>() : null;
             if (selected == null || selected == director || InPlayMode)
             {
@@ -524,7 +541,7 @@ namespace AdzukiSoft.ALPS.Editor
             }
         }
 
-        private void OnUndoRedo()
+        private void AfterUndoRedo()
         {
             // A drag the undo came in the middle of holds the notes as they were; it ends here,
             // and what the undo left stays.
@@ -548,6 +565,7 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnDocumentChanged()
         {
+            NoteStep();
             Repaint();
         }
 
@@ -643,6 +661,7 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void Tick()
         {
+            _updates++;
             _transport.Update();
             if (_document != null && (!_document.IsValid || _document.ReadOnly != InPlayMode))
             {

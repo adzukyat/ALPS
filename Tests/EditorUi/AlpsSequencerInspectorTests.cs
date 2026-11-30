@@ -15,7 +15,7 @@ namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
     /// The second part of the ALPS Timeline window, driven through its own controls: the
-    /// inspector editing one note and several (dashes for what differs, only the changed value
+    /// cards of its selection, in an Inspector of their own (<see cref="AlpsCardsHost"/>), editing one note and several (dashes for what differs, only the changed value
     /// written, one undo step, a slider drag one step with the lights told as it moves), the
     /// effect cards and catalogs, the reference audio lane's mapping between seconds and pixels
     /// and its first beat marker, tempo markers, and the loose ends of part one: shortcuts while
@@ -26,6 +26,7 @@ namespace AdzukiSoft.ALPS.Tests
         private AlpsLanguage _language;
         private AlpsSequencerSample _sample;
         private AlpsSequencerWindow _window;
+        private AlpsCardsHost _cards;
         private readonly List<AlpsSequencerMenu> _menus = new List<AlpsSequencerMenu>();
 
         [SetUp]
@@ -42,6 +43,11 @@ namespace AdzukiSoft.ALPS.Tests
         public void TearDown()
         {
             AlpsSequencerMenu.Intercept = null;
+            if (_cards != null)
+            {
+                _cards.Close();
+            }
+
             if (_window != null)
             {
                 _window.Close();
@@ -66,6 +72,7 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             _window.View.Refresh();
+            _cards = AlpsCardsHost.Open(_window);
             yield return null;
             Undo.ClearAll();
         }
@@ -82,13 +89,20 @@ namespace AdzukiSoft.ALPS.Tests
 
         private AlpsSequence Sequence => _window.Document.Sequence;
 
-        private AlpsSequencerInspector Inspector => _window.View.Inspector;
+        private AlpsSequencerInspector Inspector => _cards.Cards;
 
+        /// <summary>The element named <paramref name="name"/> on the cards, or else in the window.</summary>
         private T Field<T>(string name) where T : VisualElement
         {
-            var field = _window.rootVisualElement.Q<T>(name);
+            var field = _cards.Q<T>(name) ?? _window.rootVisualElement.Q<T>(name);
             Assert.IsNotNull(field, "The inspector shows " + name + ".");
             return field;
+        }
+
+        /// <summary>The element named <paramref name="name"/> on the cards, or null.</summary>
+        private VisualElement Card(string name)
+        {
+            return _cards.Q<VisualElement>(name);
         }
 
         /// <summary>Selects <paramref name="ids"/> and builds the inspector for them.</summary>
@@ -100,7 +114,7 @@ namespace AdzukiSoft.ALPS.Tests
             yield return null;
         }
 
-        private void Send(EventType type, Vector2 position, int button = 0, EventModifiers modifiers = EventModifiers.None)
+        private void Send(EventType type, Vector2 position, int button = 0, EventModifiers modifiers = EventModifiers.None, EditorWindow to = null)
         {
             var system = new Event { type = type, mousePosition = position, button = button, clickCount = 1, modifiers = modifiers };
             EventBase evt;
@@ -119,7 +133,7 @@ namespace AdzukiSoft.ALPS.Tests
 
             using (evt)
             {
-                _window.rootVisualElement.panel.visualTree.SendEvent(evt);
+                (to != null ? to : _window).rootVisualElement.panel.visualTree.SendEvent(evt);
             }
         }
 
@@ -167,8 +181,8 @@ namespace AdzukiSoft.ALPS.Tests
             var id = note.id;
             yield return SelectNotes(id);
 
-            Assert.IsNotNull(_window.rootVisualElement.Q("alps-seq-card-clip"), "The clip card is there.");
-            Assert.IsNull(_window.rootVisualElement.Q("alps-seq-insp-notice"), "One note has no notice.");
+            Assert.IsNotNull(Card("alps-seq-card-clip"), "The clip card is there.");
+            Assert.IsNull(Card("alps-seq-insp-notice"), "One note has no notice.");
             // Typed into the box inside the stepper, which reports its own change as well.
             Field<AlpsStepper>("alps-seq-insp-lag").Q<AlpsNumberBox>().value = 0.5f;
             Assert.AreEqual(0.5f, Sequence.FindNote(id).lag, 1e-6f);
@@ -204,7 +218,7 @@ namespace AdzukiSoft.ALPS.Tests
             var ids = new[] { a.id, b.id };
             yield return SelectNotes(ids);
 
-            Assert.IsNotNull(_window.rootVisualElement.Q("alps-seq-insp-notice"), "Several notes are announced.");
+            Assert.IsNotNull(Card("alps-seq-insp-notice"), "Several notes are announced.");
             var lag = Field<AlpsStepper>("alps-seq-insp-lag");
             Assert.IsTrue(lag.showMixedValue, "The lags differ, so the stepper shows a dash.");
             Assert.IsFalse(Field<AlpsStepper>("alps-seq-insp-length").showMixedValue, "Both are two beats long.");
@@ -219,8 +233,8 @@ namespace AdzukiSoft.ALPS.Tests
             // The effect's values too: the level as a slider, with the spread flags beside it.
             yield return null;
             Inspector.Rebuild();
-            Assert.IsNotNull(_window.rootVisualElement.Q("alps-seq-card-effect-brightness"));
-            var level = _window.rootVisualElement.Q("alps-seq-insp-level").Q<AlpsValueSlider>();
+            Assert.IsNotNull(Card("alps-seq-card-effect-brightness"));
+            var level = Card("alps-seq-insp-level").Q<AlpsValueSlider>();
             Assert.IsFalse(level.showMixedValue, "Both are at 100%.");
             level.value = 40f;
             Assert.AreEqual(40f, Sequence.FindNote(ids[0]).effect.level.value, 1e-4f);
@@ -246,17 +260,17 @@ namespace AdzukiSoft.ALPS.Tests
             yield return SelectNotes(id);
             yield return null;
 
-            var slider = _window.rootVisualElement.Q("alps-seq-insp-pan").Q<AlpsValueSlider>();
+            var slider = Card("alps-seq-insp-pan").Q<AlpsValueSlider>();
             var track = slider.Q<AlpsSliderTrack>();
             var bounds = track.worldBound;
             Assert.Greater(bounds.width, 20f, "The slider is laid out.");
             var revision = AlpsPreviewDriver.Revision;
-            Send(EventType.MouseDown, new Vector2(bounds.xMin + bounds.width * 0.6f, bounds.center.y));
-            Send(EventType.MouseDrag, new Vector2(bounds.xMin + bounds.width * 0.7f, bounds.center.y));
+            Send(EventType.MouseDown, new Vector2(bounds.xMin + bounds.width * 0.6f, bounds.center.y), to: _cards);
+            Send(EventType.MouseDrag, new Vector2(bounds.xMin + bounds.width * 0.7f, bounds.center.y), to: _cards);
             Assert.Greater(AlpsPreviewDriver.Revision, revision, "The preview is told while the drag goes on.");
             Assert.IsTrue(Inspector.Dragging);
-            Send(EventType.MouseDrag, new Vector2(bounds.xMin + bounds.width * 0.85f, bounds.center.y));
-            Send(EventType.MouseUp, new Vector2(bounds.xMin + bounds.width * 0.85f, bounds.center.y));
+            Send(EventType.MouseDrag, new Vector2(bounds.xMin + bounds.width * 0.85f, bounds.center.y), to: _cards);
+            Send(EventType.MouseUp, new Vector2(bounds.xMin + bounds.width * 0.85f, bounds.center.y), to: _cards);
             Assert.IsFalse(Inspector.Dragging);
             var pan = Sequence.FindNote(id).effect.pan.value;
             Assert.Greater(pan, 90f, "The pan follows the thumb.");
@@ -276,7 +290,7 @@ namespace AdzukiSoft.ALPS.Tests
             yield return SelectNotes(id);
 
             // S spreads the value from the first fixture to the last, starting both ends at it.
-            _window.rootVisualElement.Q<AlpsRangeFlag>("alps-seq-insp-flag-s").value = true;
+            _cards.Q<AlpsRangeFlag>("alps-seq-insp-flag-s").value = true;
             var pan = Sequence.FindNote(id).effect.pan;
             Assert.AreEqual(AlpsSpreadMode.Spread, pan.mode);
             Assert.AreEqual(20f, pan.first, 1e-6f);
@@ -288,7 +302,7 @@ namespace AdzukiSoft.ALPS.Tests
 
             // Off again, the value is the first end's.
             Inspector.Rebuild();
-            _window.rootVisualElement.Q<AlpsRangeFlag>("alps-seq-insp-flag-s").value = false;
+            _cards.Q<AlpsRangeFlag>("alps-seq-insp-flag-s").value = false;
             pan = Sequence.FindNote(id).effect.pan;
             Assert.AreEqual(AlpsSpreadMode.Same, pan.mode);
             Assert.AreEqual(20f, pan.value, 1e-6f);
@@ -302,8 +316,8 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.AreEqual(2f, note.fadeOut, 1e-6f);
             yield return null;
             Inspector.Rebuild();
-            Assert.IsNotNull(_window.rootVisualElement.Q("alps-seq-insp-blackout"), "The swing's rows show.");
-            Assert.IsNotNull(_window.rootVisualElement.Q("alps-seq-insp-shape"), "With fades, their shape shows.");
+            Assert.IsNotNull(Card("alps-seq-insp-blackout"), "The swing's rows show.");
+            Assert.IsNotNull(Card("alps-seq-insp-shape"), "With fades, their shape shows.");
         }
 
         [UnityTest]
@@ -399,7 +413,7 @@ namespace AdzukiSoft.ALPS.Tests
             Field<VisualElement>("alps-seq-card-effect-color").Q<AlpsTabControl>("alps-seq-insp-motion").value = (int)AlpsColorMotion.Random;
             yield return null;
             Inspector.Rebuild();
-            Assert.IsNull(_window.rootVisualElement.Q("alps-seq-insp-color-offset"));
+            Assert.IsNull(Card("alps-seq-insp-color-offset"));
         }
 
         [UnityTest]
@@ -470,16 +484,16 @@ namespace AdzukiSoft.ALPS.Tests
             _window.State.SetRow(trackId, null);
             _window.View.Refresh();
             Inspector.Rebuild();
-            Assert.IsNotNull(_window.rootVisualElement.Q("alps-seq-card-track"));
-            Assert.IsNull(_window.rootVisualElement.Q("alps-seq-catalog-Move"), "It has a move lane.");
-            Assert.IsNull(_window.rootVisualElement.Q("alps-seq-catalog-Laser"), "No laser plays on it.");
+            Assert.IsNotNull(Card("alps-seq-card-track"));
+            Assert.IsNull(Card("alps-seq-catalog-Move"), "It has a move lane.");
+            Assert.IsNull(Card("alps-seq-catalog-Laser"), "No laser plays on it.");
 
             // A rebuild the refresh asked for runs in the next frame, and its layout in the one after.
             yield return null;
             yield return null;
             var cone = Field<VisualElement>("alps-seq-catalog-Cone");
-            Send(EventType.MouseDown, cone.worldBound.center);
-            Send(EventType.MouseUp, cone.worldBound.center);
+            Send(EventType.MouseDown, cone.worldBound.center, to: _cards);
+            Send(EventType.MouseUp, cone.worldBound.center, to: _cards);
             Assert.IsTrue(Sequence.FindTrack(trackId).HasLane(AlpsEffectKind.Cone));
 
             // Notes selected: a note of another kind over their stretch, counted like them.
@@ -487,14 +501,14 @@ namespace AdzukiSoft.ALPS.Tests
             note.lag = 0.5f;
             note.symmetric = true;
             yield return SelectNotes(note.id);
-            Assert.IsNull(_window.rootVisualElement.Q("alps-seq-catalog-Move"), "A move is there already.");
+            Assert.IsNull(Card("alps-seq-catalog-Move"), "A move is there already.");
             var color = Field<VisualElement>("alps-seq-catalog-Color");
             Inspector.ScrollIntoView(color);
             yield return null;
             yield return null;
             color = Field<VisualElement>("alps-seq-catalog-Color");
-            Send(EventType.MouseDown, color.worldBound.center);
-            Send(EventType.MouseUp, color.worldBound.center);
+            Send(EventType.MouseDown, color.worldBound.center, to: _cards);
+            Send(EventType.MouseUp, color.worldBound.center, to: _cards);
             var added = Sequence.notes.Single(n => n.kind == AlpsEffectKind.Color);
             Assert.AreEqual(2f, added.start, 1e-6f);
             Assert.AreEqual(3f, added.length, 1e-6f);
@@ -512,7 +526,7 @@ namespace AdzukiSoft.ALPS.Tests
             _window.State.SetRow(first, null);
             _window.View.Refresh();
             Inspector.Rebuild();
-            var down = _window.rootVisualElement.Q("alps-seq-card-track").Query<Button>().ToList().Single(b => b.text == AlpsStrings.Tr("seq.insp.track.down"));
+            var down = Card("alps-seq-card-track").Query<Button>().ToList().Single(b => b.text == AlpsStrings.Tr("seq.insp.track.down"));
             Press(down);
             Assert.AreEqual(first, Sequence.tracks[1].id, "Down moves it under the next one, where it covers it.");
             Undo.PerformUndo();
@@ -594,10 +608,12 @@ namespace AdzukiSoft.ALPS.Tests
             var tool = typeof(AlpsSequencerWindow).GetMethod("SelectToolShortcut", BindingFlags.Static | BindingFlags.NonPublic);
             var arguments = new ShortcutArguments { context = _window };
 
-            var text = Field<TextField>("alps-seq-insp-user");
+            // The cards are in the Inspector, another window, which the window's shortcuts never
+            // reach; in the window itself the tempo box is typed into.
+            var text = _window.rootVisualElement.Q<AlpsNumberBox>("alps-seq-bpm");
             text.Q(className: TextField.inputUssClassName).Focus();
             yield return null;
-            Assert.IsTrue(_window.View.TypingInText(), "The user name field has the focus.");
+            Assert.IsTrue(_window.View.TypingInText(), "The tempo box has the focus.");
             var count = Sequence.notes.Count;
             tap.Invoke(null, new object[] { arguments });
             tool.Invoke(null, new object[] { arguments });
@@ -915,6 +931,38 @@ namespace AdzukiSoft.ALPS.Tests
             {
                 AlpsReferenceAudio.Stop();
                 Object.DestroyImmediate(clip);
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator Cards_PutTheirLabelsAboveTheirControlsInANarrowInspector()
+        {
+            yield return OpenOn(Bare());
+            var note = Sequence.AddNote(Sequence.tracks[0], AlpsEffectKind.Brightness, 0f, 2f);
+            yield return SelectNotes(note.id);
+            yield return null;
+            var lag = Field<AlpsStepper>("alps-seq-insp-lag");
+            Assert.IsFalse(Inspector.ClassListContains(AlpsSequencerInspector.NarrowClass), "A card's width keeps the labels beside.");
+            Assert.Less(lag.labelElement.worldBound.xMax, lag.Q(className: BaseField<float>.inputUssClassName).worldBound.xMin + 0.5f);
+
+            var narrow = AlpsCardsHost.Open(_window, 280f, 900f);
+            try
+            {
+                for (var i = 0; i < 3; i++)
+                {
+                    yield return null;
+                }
+
+                var cards = narrow.Cards;
+                Assert.IsTrue(cards.ClassListContains(AlpsSequencerInspector.NarrowClass), "About the narrowest Inspector puts them above.");
+                var narrowLag = narrow.Q<AlpsStepper>("alps-seq-insp-lag");
+                var input = narrowLag.Q(className: BaseField<float>.inputUssClassName);
+                Assert.LessOrEqual(narrowLag.labelElement.worldBound.yMax, input.worldBound.yMin + 0.5f, "The label is above its stepper.");
+                Assert.LessOrEqual(input.worldBound.xMax, cards.worldBound.xMax + 0.5f, "Which fits the card.");
+            }
+            finally
+            {
+                narrow.Close();
             }
         }
 

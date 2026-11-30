@@ -211,7 +211,7 @@ namespace AdzukiSoft.ALPS.Editor
                 _marquee.style.display = DisplayStyle.None;
             }
 
-            Inspector.AbortDrag();
+            AlpsSequencerInspector.AbortDragsOf(_host);
             TempoMarkers.AbortDrag();
             AudioLane.AbortDrags();
             document?.DiscardEdit();
@@ -1910,7 +1910,7 @@ namespace AdzukiSoft.ALPS.Editor
         {
             for (var element = target as VisualElement; element != null; element = element.parent)
             {
-                if (element is TextField || element is TextElement && element.focusable && element.parent is TextField)
+                if (element is TextField || element is AlpsNumberBox || element is TextElement && element.focusable && element.parent is TextField)
                 {
                     return true;
                 }

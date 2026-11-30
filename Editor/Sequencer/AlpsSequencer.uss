@@ -242,14 +242,6 @@
     background-color: #2b2b2b;
 }
 
-.alps-seq__inspector {
-    width: 476px;
-    flex-shrink: 0;
-    background-color: #383838;
-    border-left-width: 1px;
-    border-left-color: #212121;
-}
-
 /* ---------------------------------------------------------------- header rows */
 
 .alps-seq__hrow {
@@ -636,21 +628,89 @@
     width: 72px;
 }
 
-/* ---------------------------------------------------------------- inspector pane */
+/* ---------------------------------------------------------------- cards
+ *
+ * What is selected in the window, in Unity's Inspector (AlpsSequencerInspector). The root is a
+ * component's (.alps-root--component, inside the padding Unity's inspector element gives),
+ * but lays out down to the narrowest Inspector instead of scrolling sideways below a card's
+ * width.
+ */
 
-.alps-seq-insp {
-    flex-grow: 1;
-    min-height: 0;
+.alps-root.alps-seq-insp {
+    min-width: 0;
 }
 
-.alps-seq-insp__scroll {
-    flex-grow: 1;
+/*
+ * In a narrow Inspector (AlpsSequencerInspector.NarrowWidth) a label goes above its control,
+ * which then has the card's whole width.
+ */
+.alps-seq-insp--narrow .unity-base-field {
+    flex-direction: column;
+    align-items: stretch;
 }
 
-/* The pane's left border takes a pixel of its 476, so the right side gives one back and
-   three tiles of the catalog still fit a row. */
-.alps-seq-insp__content {
-    padding: 11px 11px 14px 12px;
+.alps-seq-insp--narrow .unity-base-field__label {
+    width: auto;
+    min-width: 0;
+    margin: 0 0 3px 0;
+}
+
+/* A column holds its input at the height of what is in it. */
+.alps-seq-insp--narrow .unity-base-field__input {
+    flex-basis: auto;
+}
+
+/* A field without a label (a value box, a flag, a palette's colour) stays a row. */
+.alps-seq-insp--narrow .unity-base-field.unity-base-field--no-label {
+    flex-direction: row;
+    align-items: center;
+}
+
+.alps-seq-insp--narrow .alps-seq-insp__row {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.alps-seq-insp--narrow .alps-seq-insp__row > .alps-row__label {
+    width: auto;
+    margin: 0 0 3px 0;
+}
+
+.alps-seq-insp--narrow .alps-seq-insp__controls {
+    flex-basis: auto;
+}
+
+/* The flags beside a slider sit by its track, below its label, and keep their size. */
+.alps-seq-insp--narrow .alps-seq-insp__spread--slider {
+    align-items: flex-end;
+}
+
+.alps-seq-insp--narrow .alps-seq-insp__flag {
+    flex-shrink: 0;
+}
+
+.alps-seq-insp--narrow .alps-seq-insp__object > .unity-base-field__input {
+    flex-basis: 0;
+}
+
+/* A palette's label goes above its swatches, and the row that edits a swatch drops the gap
+   that lines it up with them. */
+.alps-seq-insp--narrow .alps-palette-strip > .alps-row {
+    flex-direction: column;
+    align-items: stretch;
+}
+
+.alps-seq-insp--narrow .alps-palette-strip > .alps-row > .alps-row__label {
+    width: auto;
+    margin: 0 0 3px 0;
+}
+
+.alps-seq-insp--narrow .alps-palette {
+    flex-basis: auto;
+}
+
+.alps-seq-insp--narrow .alps-palette__editor > .alps-row__label {
+    display: none;
 }
 
 .alps-seq-insp__empty {
@@ -683,11 +743,21 @@
 }
 
 .alps-root .alps-seq-insp__row {
-    flex-wrap: wrap;
     min-height: 18px;
 }
 
-.alps-root .alps-seq-insp__row > .unity-base-field,
+/* What a row holds beside its label. */
+.alps-seq-insp__controls {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    flex-grow: 1;
+    flex-basis: 0;
+    min-width: 0;
+    min-height: 18px;
+}
+
+.alps-root .alps-seq-insp__controls > .unity-base-field,
 .alps-root .alps-seq-insp__spread > .unity-base-field {
     margin-right: 9px;
 }
@@ -696,7 +766,8 @@
     margin-right: 0;
 }
 
-.alps-root .alps-seq-insp__spread > #alps-seq-insp-flag-s {
+.alps-root .alps-seq-insp__spread > #alps-seq-insp-flag-s,
+.alps-root .alps-seq-insp__spread #alps-seq-insp-flag-s {
     margin-left: 9px;
 }
 

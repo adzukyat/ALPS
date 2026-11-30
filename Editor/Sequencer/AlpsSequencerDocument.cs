@@ -127,6 +127,9 @@ namespace AdzukiSoft.ALPS.Editor
 
         public bool InEdit => _before != null;
 
+        /// <summary>Whether the last edit left its undo step open for the next to join (colours picked one after another).</summary>
+        public bool StepOpen => _openStep;
+
         /// <summary>
         /// Keeps the sequence as it is now, to register as the undo step should the edit change it.
         /// With <paramref name="join"/> the edit joins the step the last one left open
