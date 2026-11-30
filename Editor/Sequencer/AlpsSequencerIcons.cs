@@ -5,7 +5,7 @@ using Cursor = UnityEngine.UIElements.Cursor;
 namespace AdzukiSoft.ALPS.Editor
 {
     /// <summary>
-    /// The ALPS timeline's toolbar icons, as SVG path data drawn by <see cref="AlpsVectorIcon"/>
+    /// The ALPS timeline's toolbar icons, as SVG path data <see cref="AlpsVectorIcon"/> fills
     /// in a 24 unit view box, and the mouse cursor of the handle that repeats a note or a group.
     /// </summary>
     public static class AlpsSequencerIcons
@@ -19,49 +19,49 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>The note tool: a pen.</summary>
         public static readonly string[] Pen =
         {
-            "M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4",
-            "M13.5 6.5l4 4",
+            "M3 21v-4.5l9.5 -9.5l4.5 4.5l-9.5 9.5z",
+            "M13.9 5.6l1.6 -1.6a2.1 2.1 0 0 1 3 0l1.5 1.5a2.1 2.1 0 0 1 0 3l-1.6 1.6z",
         };
 
         /// <summary>Go to the start: a bar and two triangles pointing at it.</summary>
         public static readonly string[] ToStart =
         {
-            "M4 5v14",
-            "M13 5v14l-7 -7z",
-            "M20 5v14l-7 -7z",
+            "M3 4h2.5v16h-2.5z",
+            "M13.5 4v16l-8 -8z",
+            "M21.5 4v16l-8 -8z",
         };
 
         /// <summary>One frame back: a bar and a triangle pointing at it.</summary>
         public static readonly string[] PreviousFrame =
         {
-            "M7 5v14",
-            "M18 5v14l-9 -7z",
+            "M5.5 4h2.5v16h-2.5z",
+            "M19 4v16l-11 -8z",
         };
 
         public static readonly string[] Play =
         {
-            "M7 4v16l13 -8z",
+            "M6.5 3.5v17l14 -8.5z",
         };
 
         public static readonly string[] Pause =
         {
-            "M8 5v14",
-            "M16 5v14",
+            "M6 4h4.5v16h-4.5z",
+            "M13.5 4h4.5v16h-4.5z",
         };
 
         /// <summary>One frame on: a triangle pointing at a bar.</summary>
         public static readonly string[] NextFrame =
         {
-            "M17 5v14",
-            "M6 5v14l9 -7z",
+            "M16 4h2.5v16h-2.5z",
+            "M5 4v16l11 -8z",
         };
 
         /// <summary>Go to the end: two triangles pointing at a bar.</summary>
         public static readonly string[] ToEnd =
         {
-            "M20 5v14",
-            "M4 5v14l7 -7z",
-            "M11 5v14l7 -7z",
+            "M18.5 4h2.5v16h-2.5z",
+            "M2.5 4v16l8 -8z",
+            "M10.5 4v16l8 -8z",
         };
 
         /// <summary>The size of the repeat cursor's texture, in pixels.</summary>

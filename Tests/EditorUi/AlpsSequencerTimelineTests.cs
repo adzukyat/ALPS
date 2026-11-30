@@ -241,6 +241,54 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.AreEqual(zoom, _window.Document.Sequence.pixelsPerBeat, 0.01f, "The zoom is no undo step.");
         }
 
+        // --- Scroll bars and the toolbar's line ---
+
+        [UnityTest]
+        public IEnumerator Scrollers_HaveALengthTheirThumbsMoveAlong()
+        {
+            yield return OpenOn(new AlpsSequencerSample(), 360f);
+            var vertical = _window.rootVisualElement.Q<Scroller>("alps-seq-vscroll");
+            var track = vertical.Q("unity-drag-container");
+            var thumb = vertical.Q("unity-dragger");
+            var low = vertical.Q(className: Scroller.lowButtonUssClassName).worldBound;
+            var high = vertical.Q(className: Scroller.highButtonUssClassName).worldBound;
+            Assert.Greater(vertical.highValue, 1f, "The tracks are taller than the window.");
+            Assert.AreEqual(low.yMax, track.worldBound.yMin, 1f, "The thumb's way starts below the upper button.");
+            Assert.AreEqual(high.yMin, track.worldBound.yMax, 1f, "And ends above the lower one.");
+            Assert.AreEqual(track.worldBound.yMin, thumb.worldBound.yMin, 1f, "At the top the thumb is at the top.");
+
+            vertical.value = vertical.highValue;
+            yield return null;
+            yield return null;
+            Assert.AreEqual(vertical.highValue, _window.View.ScrollY, 0.5f, "The scroller scrolls the tracks.");
+            Assert.AreEqual(track.worldBound.yMax, thumb.worldBound.yMax, 1f, "At the end the thumb is at the bottom.");
+
+            var horizontal = _window.rootVisualElement.Q<Scroller>("alps-seq-hscroll");
+            var across = horizontal.Q("unity-drag-container").worldBound;
+            Assert.AreEqual(horizontal.Q(className: Scroller.lowButtonUssClassName).worldBound.xMax, across.xMin, 1f);
+            Assert.AreEqual(horizontal.Q(className: Scroller.highButtonUssClassName).worldBound.xMin, across.xMax, 1f);
+        }
+
+        [UnityTest]
+        public IEnumerator Toolbar_ItsControlsShareATopAndABottom()
+        {
+            yield return OpenOn(Bare());
+            var root = _window.rootVisualElement;
+            var play = root.Q("alps-seq-play").worldBound;
+            foreach (var name in new[] { "alps-seq-to-start", "alps-seq-tools", "alps-seq-bpm", "alps-seq-first-beat", "alps-seq-grid", "alps-seq-tap", "alps-seq-metronome" })
+            {
+                var box = root.Q(name).worldBound;
+                Assert.AreEqual(play.yMin, box.yMin, 0.01f, name + " starts where the others do.");
+                Assert.AreEqual(play.yMax, box.yMax, 0.01f, name + " ends where the others do.");
+            }
+
+            var icon = root.Q("alps-seq-play-icon").worldBound;
+            Assert.AreEqual(play.center.x, icon.center.x, 0.01f, "The icon is in the middle of its button.");
+            Assert.AreEqual(play.center.y, icon.center.y, 0.01f);
+            Assert.IsTrue(root.Q<AlpsVectorIcon>("alps-seq-play-icon").Filled, "The transport's icons are filled shapes.");
+            Assert.AreEqual(play.center.y, root.Q("alps-seq-zoom").worldBound.center.y, 0.51f, "The zoom slider is on the same line.");
+        }
+
         // --- Panning ---
 
         [UnityTest]

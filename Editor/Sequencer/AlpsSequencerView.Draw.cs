@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.UIElements;
 
@@ -673,6 +674,8 @@ namespace AdzukiSoft.ALPS.Editor
         {
             private readonly Painter2D _p;
             private readonly float _left;
+            private readonly float _scale;
+            private readonly Vector2 _origin;
             private float _sliverX = float.NegativeInfinity;
             private float _sliverTop;
             private Color32 _sliverColor;
@@ -681,6 +684,22 @@ namespace AdzukiSoft.ALPS.Editor
             {
                 _p = context.painter2D;
                 _left = left;
+                _scale = Mathf.Max(0.5f, EditorGUIUtility.pixelsPerPoint);
+                _origin = context.visualElement.worldBound.position;
+            }
+
+            /// <summary>
+            /// A rectangle with its edges on the screen's pixels. A display scaled by a fraction
+            /// would otherwise blur an edge over two pixels, each rectangle by its own share, so
+            /// a note's strip and body would not end on the same row.
+            /// </summary>
+            private Rect Snap(Rect r)
+            {
+                var x0 = Mathf.Round((_origin.x + r.xMin - _left) * _scale) / _scale - _origin.x + _left;
+                var x1 = Mathf.Round((_origin.x + r.xMax - _left) * _scale) / _scale - _origin.x + _left;
+                var y0 = Mathf.Round((_origin.y + r.yMin) * _scale) / _scale - _origin.y;
+                var y1 = Mathf.Round((_origin.y + r.yMax) * _scale) / _scale - _origin.y;
+                return Rect.MinMaxRect(x0, y0, Mathf.Max(x1, x0 + 1f / _scale), Mathf.Max(y1, y0 + 1f / _scale));
             }
 
             private Vector2 P(float x, float y)
@@ -700,6 +719,7 @@ namespace AdzukiSoft.ALPS.Editor
                     return;
                 }
 
+                r = Snap(r);
                 _p.fillColor = color;
                 _p.BeginPath();
                 _p.MoveTo(P(r.xMin, r.yMin));

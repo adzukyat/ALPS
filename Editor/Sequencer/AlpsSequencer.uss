@@ -38,17 +38,20 @@
 /* The transport at the start of the toolbar: icon buttons side by side. */
 .alps-root .alps-seq__transport-button {
     width: 26px;
+    height: 20px;
     padding: 0;
     margin-right: 2px;
-    align-items: center;
-    justify-content: center;
 }
 
 .alps-root .alps-seq__transport-button:last-child {
     margin-right: 0;
 }
 
+/* Placed by hand in the middle of its button, which lays a child out below its own empty text. */
 .alps-seq__transport-icon {
+    position: absolute;
+    left: 5px;
+    top: 2px;
     width: 14px;
     height: 14px;
     --alps-icon-color: #d2d2d2;
@@ -141,6 +144,21 @@
 
 .alps-root .alps-seq__bpm {
     width: 48px;
+}
+
+/* Every control of the toolbar is 20px tall, so their tops and bottoms line up. */
+.alps-root .alps-seq__toolbar .unity-base-field {
+    margin-bottom: 0;
+}
+
+.alps-root .alps-seq__toolbar .alps-numberbox,
+.alps-root .alps-seq__toolbar .alps-numberbox__input,
+.alps-root .alps-seq__toolbar .alps-seq__popup,
+.alps-root .alps-seq__toolbar .alps-seq__button,
+.alps-root .alps-seq__toolbar .alps-seg {
+    height: 20px;
+    margin-top: 0;
+    margin-bottom: 0;
 }
 
 .alps-root .alps-seq__bpm .alps-numberbox,
@@ -274,6 +292,30 @@
     flex-grow: 1;
 }
 
+/*
+ * A scroller holds a slider, which is a field: the rules that lay a field out as a row centred
+ * on its line would leave the slider no length to move its thumb along.
+ */
+.alps-root .alps-seq__vscroll .unity-base-field,
+.alps-root .alps-seq__hscroll .unity-base-field,
+.alps-root .alps-seq__vscroll .unity-base-field__input,
+.alps-root .alps-seq__hscroll .unity-base-field__input {
+    align-items: stretch;
+}
+
+.alps-root .alps-seq__vscroll .unity-base-field__input {
+    flex-direction: column;
+}
+
+/* The slider runs between the scroller's two buttons, which lie over its ends. */
+.alps-root .alps-seq__vscroll .unity-base-field {
+    margin: 16px 0 16px 0;
+}
+
+.alps-root .alps-seq__hscroll .unity-base-field {
+    margin: 0 16px 0 16px;
+}
+
 .alps-seq__bottom-spacer {
     width: 268px;
     flex-shrink: 0;
@@ -298,6 +340,11 @@
     background-color: #333333;
     color: var(--alps-text-hint);
     font-size: 11px;
+}
+
+.alps-root .alps-seq__hrow--ruler > .unity-label {
+    margin: 0;
+    padding: 0;
 }
 
 .alps-seq__hrow--track {
@@ -428,6 +475,7 @@
     position: absolute;
     font-size: 11px;
     color: #f0f0f0;
+    text-shadow: 2px 2px 0 #000000;
     overflow: hidden;
     white-space: nowrap;
     padding: 0;
@@ -529,12 +577,14 @@
     flex-direction: row;
     align-items: center;
     height: 20px;
+    margin-bottom: 2px;
 }
 
-.alps-seq__audio-label {
+.alps-root .alps-seq__audio-label {
     width: 56px;
     flex-shrink: 0;
-    margin-right: 5px;
+    margin: 0 5px 0 0;
+    padding: 0;
     color: var(--alps-text-hint);
     font-size: 11px;
 }

@@ -536,7 +536,7 @@ namespace AdzukiSoft.ALPS.Editor
             var button = new Button(clicked) { name = name, tooltip = AlpsStrings.Tr(tipKey) };
             button.AddToClassList("alps-seq__button");
             button.AddToClassList("alps-seq__transport-button");
-            drawn = new AlpsVectorIcon { name = name + "-icon" };
+            drawn = new AlpsVectorIcon(null, new Vector2(24f, 24f), 0f, true) { name = name + "-icon" };
             drawn.AddToClassList("alps-seq__transport-icon");
             drawn.SetPaths(icon);
             button.Add(drawn);
@@ -556,7 +556,7 @@ namespace AdzukiSoft.ALPS.Editor
             var name = new Label(item.text) { pickingMode = PickingMode.Ignore };
             name.AddToClassList("alps-seq__tool-name");
             item.text = string.Empty;
-            var drawn = new AlpsVectorIcon();
+            var drawn = new AlpsVectorIcon(null, new Vector2(24f, 24f), 0f, true);
             drawn.AddToClassList("alps-seq__tool-icon");
             drawn.SetPaths(icon);
             item.Add(drawn);
@@ -1813,7 +1813,7 @@ namespace AdzukiSoft.ALPS.Editor
 
             var label = Take(_noteLabels, ref count, "alps-seq__note-label");
             label.text = name;
-            PlaceLabel(label, left + 8f, box.y + 2f, width - 13f, 14f, copy ? 0.45f : 1f);
+            PlaceLabel(label, left + 8f, box.y + 2f, width - 13f, 16f, copy ? 0.45f : 1f);
         }
 
         /// <summary>
