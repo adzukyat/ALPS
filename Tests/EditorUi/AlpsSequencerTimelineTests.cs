@@ -275,18 +275,65 @@ namespace AdzukiSoft.ALPS.Tests
             yield return OpenOn(Bare());
             var root = _window.rootVisualElement;
             var play = root.Q("alps-seq-play").worldBound;
-            foreach (var name in new[] { "alps-seq-to-start", "alps-seq-tools", "alps-seq-bpm", "alps-seq-first-beat", "alps-seq-grid", "alps-seq-tap", "alps-seq-metronome" })
+            var transport = root.Q("alps-seq-transport").worldBound;
+            foreach (var name in new[] { "alps-seq-tools", "alps-seq-bpm", "alps-seq-first-beat", "alps-seq-grid", "alps-seq-tap", "alps-seq-metronome" })
             {
                 var box = root.Q(name).worldBound;
-                Assert.AreEqual(play.yMin, box.yMin, 0.01f, name + " starts where the others do.");
-                Assert.AreEqual(play.yMax, box.yMax, 0.01f, name + " ends where the others do.");
+                Assert.AreEqual(transport.yMin, box.yMin, 0.01f, name + " starts where the others do.");
+                Assert.AreEqual(transport.yMax, box.yMax, 0.01f, name + " ends where the others do.");
             }
 
-            var icon = root.Q("alps-seq-play-icon").worldBound;
-            Assert.AreEqual(play.center.x, icon.center.x, 0.01f, "The icon is in the middle of its button.");
-            Assert.AreEqual(play.center.y, icon.center.y, 0.01f);
+            // The transport is one frame its buttons fill side by side, a line between two.
+            var names = new[] { "alps-seq-to-start", "alps-seq-previous-frame", "alps-seq-play", "alps-seq-next-frame", "alps-seq-to-end" };
+            Assert.AreEqual(transport.xMin + 1f, root.Q(names[0]).worldBound.xMin, 0.01f);
+            Assert.AreEqual(transport.xMax - 1f, root.Q(names[4]).worldBound.xMax, 0.01f);
+            for (var i = 0; i < names.Length; i++)
+            {
+                var button = root.Q(names[i]).worldBound;
+                Assert.AreEqual(transport.yMin + 1f, button.yMin, 0.01f, names[i]);
+                Assert.AreEqual(transport.yMax - 1f, button.yMax, 0.01f, names[i]);
+                if (i > 0)
+                {
+                    Assert.AreEqual(root.Q(names[i - 1]).worldBound.xMax, button.xMin, 0.01f, names[i] + " touches the button before it.");
+                }
+
+                // In the middle of the button without the line at its left.
+                var drawn = root.Q(names[i] + "-icon").worldBound;
+                Assert.AreEqual(button.xMax - 12f, drawn.center.x, 0.01f, names[i] + "'s icon is in the middle of its button.");
+                Assert.AreEqual(button.center.y, drawn.center.y, 0.01f, names[i]);
+            }
+
             Assert.IsTrue(root.Q<AlpsVectorIcon>("alps-seq-play-icon").Filled, "The transport's icons are filled shapes.");
             Assert.AreEqual(play.center.y, root.Q("alps-seq-zoom").worldBound.center.y, 0.51f, "The zoom slider is on the same line.");
+        }
+
+        [UnityTest]
+        public IEnumerator Transport_ScrollsToThePlayheadItMovesOutOfView()
+        {
+            yield return OpenOn(Bare());
+            _window.View.Edit("Add", s =>
+            {
+                s.AddNote(s.tracks[0], AlpsEffectKind.Brightness, 100f, 4f);
+                return true;
+            });
+            yield return null;
+            var width = Lanes.worldBound.width;
+            Assert.Greater(_window.View.BeatToX(104.0), width, "The end of the show is out of view.");
+
+            _window.View.GoToEnd();
+            var x = _window.View.BeatToX(_window.View.PlayheadBeat());
+            Assert.AreEqual(104.0, _window.View.PlayheadBeat(), 1e-3);
+            Assert.IsTrue(x > 0f && x < width, "The lanes scroll to the end with the playhead.");
+            Assert.Greater(x, width / 2f, "Which comes in at the side it left by.");
+
+            _window.View.GoToStart();
+            x = _window.View.BeatToX(_window.View.PlayheadBeat());
+            Assert.IsTrue(x >= 0f && x < width / 2f, "And back to the start.");
+
+            // A step inside the view leaves the lanes where they are.
+            var scroll = _window.View.ScrollBeat;
+            _window.View.StepFrame(1);
+            Assert.AreEqual(scroll, _window.View.ScrollBeat, 1e-6f);
         }
 
         // --- Panning ---
@@ -443,6 +490,85 @@ namespace AdzukiSoft.ALPS.Tests
             Send(EventType.MouseDrag, LanePoint(AlpsEffectKind.Brightness, 3.52));
             Assert.AreEqual(3f, note.start, Tolerance);
             Send(EventType.MouseUp, LanePoint(AlpsEffectKind.Brightness, 3.52));
+        }
+
+        [UnityTest]
+        public IEnumerator Drag_OnAGridFinerThanTheSnap_AnEdgeNearbyTakesIt()
+        {
+            // Grid lines 10 pixels apart: one is always nearer than the 8 pixels an edge snaps from.
+            var sample = Bare();
+            sample.Sequence.gridBeats = 0.125f;
+            yield return OpenOn(sample);
+            AddNote(0f, 1.03f);
+            var moved = AddNote(3.03f, 1f);
+            yield return null;
+
+            // Its start 1.09 lies 4.8 pixels from the first note's end and 2.8 from a grid line.
+            Send(EventType.MouseDown, LanePoint(AlpsEffectKind.Brightness, 3.5));
+            Send(EventType.MouseDrag, LanePoint(AlpsEffectKind.Brightness, 3.5 - 1.94));
+            Assert.AreEqual(1.03f, moved.start, Tolerance, "The note's end takes it, not the grid line.");
+            Assert.AreEqual(1.03, _window.View.SnapGuideBeat.Value, 1e-4);
+
+            // Out of the edge's reach the grid takes it.
+            Send(EventType.MouseDrag, LanePoint(AlpsEffectKind.Brightness, 3.5 - 1.5));
+            Assert.AreEqual(1.5f, moved.start, Tolerance);
+            Assert.IsNull(_window.View.SnapGuideBeat);
+            Send(EventType.MouseUp, LanePoint(AlpsEffectKind.Brightness, 3.5 - 1.5));
+        }
+
+        [UnityTest]
+        public IEnumerator RepeatHandle_SnapsToWhereTheNotesCopiesEnd()
+        {
+            yield return OpenOn(Bare());
+            var note = AddNote(1f, 0.7f);
+            _window.State.Select(new[] { note.id });
+            _window.View.Refresh();
+            yield return null;
+
+            // Three times 0.7 beats end on 3.1, 3.2 pixels from the pointer; the grid lines are 3 and 3.25.
+            var top = LaneHeader(AlpsEffectKind.Brightness).worldBound.y;
+            Send(EventType.MouseDown, new Vector2(Lanes.worldBound.x + _window.View.BeatToX(1.7) - 4f, top + 6f));
+            var to = new Vector2(Lanes.worldBound.x + _window.View.BeatToX(3.14), top + 6f);
+            Send(EventType.MouseDrag, to);
+            note = Sequence.FindNote(note.id);
+            Assert.AreEqual(0.7f, note.repeat, Tolerance, "It repeats by its own length.");
+            Assert.AreEqual(2.1f, note.length, Tolerance, "And ends with its third copy rather than on the grid.");
+            Assert.AreEqual(3.1, _window.View.SnapGuideBeat.Value, 1e-4);
+            Send(EventType.MouseUp, to);
+            Assert.AreEqual(2.1f, Sequence.FindNote(note.id).length, Tolerance);
+
+            // Its end dragged on snaps to its copies the same way.
+            to = new Vector2(Lanes.worldBound.x + _window.View.BeatToX(3.83), top + 26f);
+            Send(EventType.MouseDown, new Vector2(Lanes.worldBound.x + _window.View.BeatToX(3.1) - 2f, top + 26f));
+            Send(EventType.MouseDrag, to);
+            Assert.AreEqual(2.8f, Sequence.FindNote(note.id).length, Tolerance, "Four copies.");
+            Send(EventType.MouseUp, to);
+        }
+
+        [UnityTest]
+        public IEnumerator GroupRepeatHandle_SnapsToItsRoundsAndTheCopiesOfItsNotes()
+        {
+            yield return OpenOn(Bare());
+            var a = AddNote(1f, 0.4f);
+            var b = AddNote(1.6f, 0.5f);
+            _window.State.Select(new[] { a.id, b.id });
+            _window.View.GroupSelection();
+            yield return null;
+            Assert.AreEqual(1.1f, Sequence.groups.Single().span, Tolerance);
+
+            // Two rounds end on 3.2, 2.4 pixels from the pointer; the grid line 3.25 is 6.4 away.
+            var top = LaneHeader(AlpsEffectKind.Brightness).worldBound.y;
+            Send(EventType.MouseDown, new Vector2(Lanes.worldBound.x + _window.View.BeatToX(2.1) - 7f, top + 6f));
+            var to = new Vector2(Lanes.worldBound.x + _window.View.BeatToX(3.17), top + 6f);
+            Send(EventType.MouseDrag, to);
+            Assert.AreEqual(2.2f, Sequence.groups.Single().length, Tolerance, "The group ends with its second round.");
+            Assert.AreEqual(3.2, _window.View.SnapGuideBeat.Value, 1e-4);
+
+            // The copy of the second note starts on 2.7, 1.6 pixels away, the grid line 2.75 is 2.4 away.
+            to = new Vector2(Lanes.worldBound.x + _window.View.BeatToX(2.72), top + 6f);
+            Send(EventType.MouseDrag, to);
+            Assert.AreEqual(1.7f, Sequence.groups.Single().length, Tolerance, "Or where a copy of one of its notes starts.");
+            Send(EventType.MouseUp, to);
         }
 
         // --- Groups ---

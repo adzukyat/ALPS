@@ -35,16 +35,30 @@
     flex-shrink: 0;
 }
 
-/* The transport at the start of the toolbar: icon buttons side by side. */
-.alps-root .alps-seq__transport-button {
-    width: 26px;
+/* The transport at the start of the toolbar: icon buttons in one frame, like a segmented control. */
+.alps-root .alps-seq__transport {
     height: 20px;
-    padding: 0;
-    margin-right: 2px;
+    background-color: var(--alps-button-bg);
+    border-width: 1px;
+    border-color: var(--alps-button-line);
+    border-bottom-color: var(--alps-button-line-bottom);
+    border-radius: 3px;
+    overflow: hidden;
 }
 
-.alps-root .alps-seq__transport-button:last-child {
-    margin-right: 0;
+.alps-root .alps-seq__toolbar .alps-seq__transport .alps-seq__transport-button {
+    width: 25px;
+    height: 18px;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+    border-width: 0 0 0 1px;
+    border-radius: 0;
+}
+
+.alps-root .alps-seq__toolbar .alps-seq__transport .alps-seq__transport-button--first {
+    width: 24px;
+    border-left-width: 0;
 }
 
 /* Placed by hand in the middle of its button, which lays a child out below its own empty text. */

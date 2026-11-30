@@ -540,6 +540,7 @@ namespace AdzukiSoft.ALPS.Editor
             drawn.AddToClassList("alps-seq__transport-icon");
             drawn.SetPaths(icon);
             button.Add(drawn);
+            button.EnableInClassList("alps-seq__transport-button--first", group.childCount == 0);
             group.Add(button);
             return button;
         }
@@ -1583,6 +1584,7 @@ namespace AdzukiSoft.ALPS.Editor
             if (CanSeek)
             {
                 _host.Seek(0.0);
+                RevealPlayhead();
             }
         }
 
@@ -1592,6 +1594,7 @@ namespace AdzukiSoft.ALPS.Editor
             if (CanSeek)
             {
                 _host.Seek(EndSeconds());
+                RevealPlayhead();
             }
         }
 
@@ -1650,6 +1653,26 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             _host.Seek(Math.Max(0.0, document.SequenceSeconds(frame / rate)));
+            RevealPlayhead();
+        }
+
+        /// <summary>
+        /// Scrolls the lanes to the playhead when the transport moved it out of view: just inside
+        /// the edge it left by, as playing keeps it.
+        /// </summary>
+        private void RevealPlayhead()
+        {
+            var beat = PlayheadBeat();
+            var x = BeatToX(beat);
+            var margin = Mathf.Min(40f, ViewWidth / 2f);
+            if (x < 0f)
+            {
+                ScrollTo((float)(beat - margin / _ppb), _scrollY);
+            }
+            else if (x > ViewWidth)
+            {
+                ScrollTo((float)(beat - (ViewWidth - margin) / _ppb), _scrollY);
+            }
         }
 
         /// <summary>Moves the playhead line to the host's playhead, and keeps it in view while playing.</summary>

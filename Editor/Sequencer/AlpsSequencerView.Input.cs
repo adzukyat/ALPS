@@ -77,6 +77,12 @@ namespace AdzukiSoft.ALPS.Editor
             public double[] snapBeats;
             public Vector4 snapView;
 
+            /// <summary>
+            /// The beats a repeat dragged longer snaps to as well, each a first beat, an interval
+            /// and the first count that is one of them: where the copies of what repeats start and end.
+            /// </summary>
+            public List<Vector3> rhythm;
+
             /// <summary>The beat the last move snapped to a note or the playhead at, where the guide line stands.</summary>
             public double? guide;
         }
@@ -968,9 +974,9 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>
         /// Where an edge dragged to <paramref name="beat"/> lands: on the grid, or on the edge of
         /// another note in view or on the playhead when one lies within <see cref="SnapPixels"/>
-        /// and no farther than the grid line, where the guide line then shows (an edge on the
-        /// grid line too lands in the same place, and the guide shows that it meets the note).
-        /// With <paramref name="free"/> (Alt) on neither.
+        /// (<see cref="Catches"/>), where the guide line then shows (an edge on the grid line too
+        /// lands in the same place, and the guide shows that it meets the note). With
+        /// <paramref name="free"/> (Alt) on neither.
         /// </summary>
         private double SnapEdge(Drag drag, double beat, bool free)
         {
@@ -981,7 +987,7 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             var grid = Snap(beat, false);
-            if (NearestSnap(drag, beat, out var target) && Pixels(target - beat) <= SnapPixels && Pixels(target - beat) <= Pixels(grid - beat))
+            if (NearestSnap(drag, beat, out var target) && Catches(Pixels(target - beat), Pixels(grid - beat)))
             {
                 drag.guide = target;
                 return target;
@@ -1005,7 +1011,8 @@ namespace AdzukiSoft.ALPS.Editor
 
             var best = Snap(start, false);
             var bestPixels = Pixels(best - start);
-            if (NearestSnap(drag, start, out var head) && Pixels(head - start) <= SnapPixels && Pixels(head - start) <= bestPixels)
+            var gridPixels = bestPixels;
+            if (NearestSnap(drag, start, out var head) && Catches(Pixels(head - start), gridPixels))
             {
                 best = head;
                 bestPixels = Pixels(head - start);
@@ -1014,7 +1021,7 @@ namespace AdzukiSoft.ALPS.Editor
 
             var end = start + length;
             var tailPixels = NearestSnap(drag, end, out var tail) ? Pixels(tail - end) : float.PositiveInfinity;
-            if (tailPixels <= SnapPixels && (tailPixels < bestPixels || (!drag.guide.HasValue && tailPixels <= bestPixels)))
+            if (drag.guide.HasValue ? tailPixels < bestPixels : Catches(tailPixels, gridPixels))
             {
                 best = tail - length;
                 drag.guide = tail;
@@ -1028,7 +1035,18 @@ namespace AdzukiSoft.ALPS.Editor
             return (float)Math.Abs(beats * _ppb);
         }
 
-        /// <summary>The edge of a note in view or the playhead nearest to <paramref name="beat"/>.</summary>
+        /// <summary>
+        /// Whether an edge <paramref name="edgePixels"/> away takes what is dragged rather than
+        /// the grid line <paramref name="gridPixels"/> away: within <see cref="SnapPixels"/>, and
+        /// no farther than the grid line while the grid's lines stand far enough apart to be
+        /// aimed at. On a finer grid there is always a line nearer than an edge, so the edge takes it.
+        /// </summary>
+        private bool Catches(float edgePixels, float gridPixels)
+        {
+            return edgePixels <= SnapPixels && (edgePixels <= gridPixels || Pixels(Grid) < 2f * SnapPixels);
+        }
+
+        /// <summary>The edge of a note in view, the playhead or the beat of the drag's rhythm nearest to <paramref name="beat"/>.</summary>
         private bool NearestSnap(Drag drag, double beat, out double target)
         {
             var beats = SnapBeats(drag);
@@ -1051,7 +1069,64 @@ namespace AdzukiSoft.ALPS.Editor
                 }
             }
 
+            if (drag.rhythm != null)
+            {
+                foreach (var rhythm in drag.rhythm)
+                {
+                    var at = rhythm.x + Math.Max(rhythm.z, AlpsSequenceEditing.RoundHalfUp((beat - rhythm.x) / rhythm.y)) * (double)rhythm.y;
+                    if (Math.Abs(at - beat) < best)
+                    {
+                        best = Math.Abs(at - beat);
+                        target = at;
+                        found = true;
+                    }
+                }
+            }
+
             return found;
+        }
+
+        /// <summary>
+        /// Where the hits of <paramref name="note"/> start and end however long it repeats, as a
+        /// drag's rhythm: a note that does not repeat yet repeats by its own length.
+        /// </summary>
+        private static List<Vector3> RhythmOf(AlpsNote note)
+        {
+            var rhythm = new List<Vector3>();
+            if (note == null)
+            {
+                return rhythm;
+            }
+
+            var interval = note.Repeats ? note.repeat : note.length;
+            if (interval > 1e-6f)
+            {
+                var first = note.start + note.FirstHit;
+                rhythm.Add(new Vector3(first, interval, 1f));
+                if (note.Repeats && Math.Abs(note.HitLength - interval) > 1e-6f)
+                {
+                    rhythm.Add(new Vector3(first + note.HitLength, interval, 0f));
+                }
+            }
+
+            return rhythm;
+        }
+
+        /// <summary>Where the rounds of a group and the copies of its notes start and end however long it repeats, as a drag's rhythm.</summary>
+        private static List<Vector3> RhythmOf(AlpsGroupSpan span)
+        {
+            var rhythm = new List<Vector3>();
+            if (span.span > 1e-6f)
+            {
+                rhythm.Add(new Vector3(span.start, span.span, 1f));
+                foreach (var note in span.members)
+                {
+                    rhythm.Add(new Vector3(note.start, span.span, 1f));
+                    rhythm.Add(new Vector3(note.End, span.span, 1f));
+                }
+            }
+
+            return rhythm;
         }
 
         /// <summary>
@@ -1340,7 +1415,10 @@ namespace AdzukiSoft.ALPS.Editor
                         drag.stack = null;
                     }
 
-                    var value = AlpsSequenceEditing.HandleValue(drag.role, source, beat, grid, alt);
+                    // How often a note repeats snaps like an edge, and to where its own hits start and end.
+                    var loops = drag.role == AlpsHandleRole.Loop;
+                    drag.rhythm = loops ? RhythmOf(source) : null;
+                    var value = AlpsSequenceEditing.HandleValue(drag.role, source, loops ? SnapEdge(drag, beat, alt) : beat, grid, alt || loops);
                     foreach (var note in drag.notes)
                     {
                         AlpsSequenceEditing.SetHandle(drag.role, note, value);
@@ -1394,6 +1472,8 @@ namespace AdzukiSoft.ALPS.Editor
                         return;
                     }
 
+                    // The round's own length sets the rhythm, so only what repeats it snaps to it.
+                    drag.rhythm = drag.groupRole == "gspan" || (drag.groupRole != "gloop" && !drag.repeats) ? null : RhythmOf(span);
                     var snapped = SnapEdge(drag, beat, alt);
                     if (drag.groupRole == "gloop")
                     {
@@ -1413,6 +1493,12 @@ namespace AdzukiSoft.ALPS.Editor
                 }
                 case "r":
                 {
+                    if (drag.rhythm == null)
+                    {
+                        var repeating = drag.orig.Find(pair => pair.Key.Repeats && Math.Abs(pair.Value.x + pair.Value.y - drag.e0) < 1e-4).Key;
+                        drag.rhythm = repeating != null ? RhythmOf(repeating) : new List<Vector3>();
+                    }
+
                     var end = Math.Max(SnapEdge(drag, beat, alt), drag.s0 + min);
                     foreach (var pair in drag.orig)
                     {

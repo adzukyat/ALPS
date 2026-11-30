@@ -76,7 +76,7 @@ public sealed class AlpsDemoShow
         return bars * 4.0 * 60.0 / Bpm;
     }
 
-    public static double Duration => Seconds(Bars) + 2.0;
+    public static double Duration => Seconds(Bars);
 
     public static TimelineAsset Build(PlayableDirector director, Dictionary<string, AlpsTarget> targets)
     {
@@ -94,8 +94,7 @@ public sealed class AlpsDemoShow
         }
 
         timeline.name = "ExampleTimeline";
-        timeline.durationMode = TimelineAsset.DurationMode.FixedLength;
-        timeline.fixedDuration = Duration;
+        timeline.durationMode = TimelineAsset.DurationMode.BasedOnClips;
         timeline.editorSettings.frameRate = 60.0;
         director.playableAsset = timeline;
 
