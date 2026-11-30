@@ -167,9 +167,13 @@ namespace AdzukiSoft.ALPS.Tests
             var show = AlpsPreviewDriver.GetShow(_director);
             Assert.NotNull(show, "The preview compiled the show.");
             Assert.AreEqual(2 + Segments, show.fixtures.Count);
-            Assert.IsTrue(vrsl.enableDMXChannels);
-            Assert.AreEqual(13 * 1 + 1, vrsl.dmxChannel, "The mover takes row 0 and the bar the four after it.");
-            Assert.AreEqual(Color.white, vrsl.lightColorTint);
+            var drawn = AlpsPreviewSmokeFixtureBuilder.DrawnState.Capture(vrsl);
+            Assert.IsTrue(drawn.EnableDmx, drawn.ToString());
+            Assert.AreEqual(13 * 1 + 1, drawn.DmxChannel, "The mover takes row 0 and the bar the four after it.");
+            Assert.AreEqual(1f, drawn.Intensity, 1e-6f);
+            Assert.AreEqual(authoredDmx, vrsl.enableDMXChannels, "The bar's fields stay as they were authored.");
+            Assert.AreEqual(authoredChannel, vrsl.dmxChannel);
+            Assert.AreEqual(authoredTint, vrsl.lightColorTint);
             var frames = AlpsGpuShow.ReadFrames(AlpsPreviewDriver.GetFrames(_director), show.fixtures.Count);
             AssertBarOnGrid(AlpsPreviewDriver.GetGrid(_director), frames, 1, 1);
 
@@ -180,7 +184,8 @@ namespace AdzukiSoft.ALPS.Tests
 
             Assert.AreEqual(authoredDmx, vrsl.enableDMXChannels);
             Assert.AreEqual(authoredChannel, vrsl.dmxChannel);
-            Assert.AreEqual(authoredTint, vrsl.lightColorTint, "The bar is back the way it was authored.");
+            Assert.AreEqual(authoredTint, vrsl.lightColorTint);
+            Assert.IsTrue(AlpsPreviewSmokeFixtureBuilder.DrawnState.IsAsAuthored(vrsl, out var diagnostics), "The bar is back the way it was authored.\n" + diagnostics);
         }
 
         /// <summary>

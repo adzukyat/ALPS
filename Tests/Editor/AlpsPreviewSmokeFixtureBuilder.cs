@@ -249,11 +249,12 @@ namespace AdzukiSoft.ALPS.Tests
                     : Array.Empty<VRStageLighting_DMX_Static>();
             }
 
-            public FixtureState[] Sample(float time)
+            /// <summary>What VRSL draws every fixture with at <paramref name="time"/>, as the preview sets it up.</summary>
+            public DrawnState[] Sample(float time)
             {
                 Director.time = time;
                 Director.Evaluate();
-                return Fixtures.Select(FixtureState.Capture).ToArray();
+                return Fixtures.Select(DrawnState.Capture).ToArray();
             }
 
             /// <summary>What the preview last drew for every fixture of the show, channel after channel.</summary>
@@ -302,6 +303,64 @@ namespace AdzukiSoft.ALPS.Tests
             public override string ToString()
             {
                 return $"dmx={EnableDmx}, channel={DmxChannel}, strobe={EnableStrobe}, pan={Pan:0.###}, tilt={Tilt:0.###}, intensity={Intensity:0.###}, color={Color}, coneWidth={ConeWidth:0.###}, coneLength={ConeLength:0.###}, maxConeLength={MaxConeLength:0.###}, gobo={Gobo}";
+            }
+        }
+
+        /// <summary>
+        /// What VRSL draws a fixture with: the property block its script builds from its fields,
+        /// which is where the preview puts the DMX setup while the fields stay as authored.
+        /// </summary>
+        internal readonly struct DrawnState
+        {
+            public readonly bool EnableDmx;
+            public readonly bool EnableStrobe;
+            /// <summary>The absolute channel VRSL reads the fixture's first from.</summary>
+            public readonly int DmxChannel;
+            public readonly bool NineUniverses;
+            public readonly float Intensity;
+            public readonly Color Color;
+            /// <summary>VRSL's distance of the cone's length from its middle, |coneLength - 10.5|.</summary>
+            public readonly float ConeLength;
+            public readonly float MaxConeLength;
+
+            private DrawnState(MaterialPropertyBlock block)
+            {
+                EnableDmx = block.GetInt("_EnableDMX") == 1;
+                EnableStrobe = block.GetInt("_EnableStrobe") == 1;
+                DmxChannel = block.GetInt("_DMXChannel");
+                NineUniverses = block.GetInt("_NineUniverseMode") == 1;
+                Intensity = block.GetFloat("_GlobalIntensity");
+                Color = block.GetColor("_Emission");
+                ConeLength = block.GetFloat("_ConeLength");
+                MaxConeLength = block.GetFloat("_MaxConeLength");
+            }
+
+            public static DrawnState Capture(VRStageLighting_DMX_Static fixture)
+            {
+                var block = new MaterialPropertyBlock();
+                fixture.objRenderers[0].GetPropertyBlock(block);
+                return new DrawnState(block);
+            }
+
+            /// <summary>
+            /// Whether VRSL draws <paramref name="fixture"/> the way its fields say, which is how
+            /// a fixture the preview put back looks: out of DMX mode unless it was authored in it,
+            /// on its own channel, with its own tint and intensity.
+            /// </summary>
+            public static bool IsAsAuthored(VRStageLighting_DMX_Static fixture, out string diagnostics)
+            {
+                var drawn = Capture(fixture);
+                var channel = fixture.dmxChannel + (fixture.dmxUniverse - 1) * 520;
+                diagnostics = $"drawn: {drawn}\nfields: dmx={fixture.enableDMXChannels}, channel={channel}, intensity={fixture.globalIntensity}, color={fixture.lightColorTint}";
+                return drawn.EnableDmx == fixture.enableDMXChannels && drawn.EnableStrobe == fixture.enableStrobe
+                    && (fixture.useLegacySectorMode || drawn.DmxChannel == channel) && drawn.NineUniverses == fixture.nineUniverseMode
+                    && Mathf.Approximately(drawn.Intensity, fixture.globalIntensity)
+                    && Mathf.Approximately(drawn.MaxConeLength, fixture.maxConeLength);
+            }
+
+            public override string ToString()
+            {
+                return $"dmx={EnableDmx}, channel={DmxChannel}, strobe={EnableStrobe}, nine universes={NineUniverses}, intensity={Intensity:0.###}, color={Color}, coneLength={ConeLength:0.###}, maxConeLength={MaxConeLength:0.###}";
             }
         }
     }

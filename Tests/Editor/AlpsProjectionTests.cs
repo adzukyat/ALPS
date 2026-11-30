@@ -157,9 +157,11 @@ namespace AdzukiSoft.ALPS.Tests
             var frame = new float[AlpsShowLayout.FrameStride];
             fixture.CaptureDefault(frame, 0);
             fixture.SetPreviewProjection(false);
-            Assert.IsFalse(projection[0].enabled);
+            Assert.IsTrue(projection[0].forceRenderingOff, "The preview hides the projection.");
+            Assert.IsTrue(projection[0].enabled, "Through what a scene does not save.");
 
             fixture.RestoreAuthored(frame, 0);
+            Assert.IsFalse(projection[0].forceRenderingOff);
             Assert.IsTrue(projection[0].enabled);
         }
 

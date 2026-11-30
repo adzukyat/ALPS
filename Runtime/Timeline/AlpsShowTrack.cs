@@ -11,9 +11,9 @@ namespace AdzukiSoft.ALPS
     /// The track of an ALPS show on a Timeline: one per show, holding the one
     /// <see cref="AlpsShowClip"/> whose <see cref="AlpsSequence"/> is the whole ALPS timeline. It
     /// binds nothing itself; each track of the sequence names its own target, which the director
-    /// resolves. The director stays the clock, and the Timeline preview drives the lights and puts
-    /// the fixtures back afterwards, which is why the track registers every fixture of every target
-    /// (<see cref="GatherProperties"/>).
+    /// resolves. The director stays the clock, and the Timeline preview drives the lights
+    /// (<see cref="AlpsPreviewDriver"/>), which changes nothing a scene saves, so the track
+    /// registers no properties with the Timeline window.
     ///
     /// A track is meant to hold exactly one clip. Should it hold more, the one that starts first
     /// counts (the earlier in the track's list on a tie) and the others play nothing
@@ -84,46 +84,16 @@ namespace AdzukiSoft.ALPS
         {
             var director = go != null ? go.GetComponent<PlayableDirector>() : null;
 
-            // A rebuilt graph means the clip or the sequence may have changed, so the compiled
-            // show is rebuilt too.
-            AlpsPreviewDriver.Invalidate(director);
+            // Timeline rebuilds the graph on most edits of the Timeline, mostly of other tracks:
+            // the preview checks what the show is compiled from and keeps its compile when
+            // nothing of it changed.
+            AlpsPreviewDriver.GraphRebuilt(director);
 
             var playable = ScriptPlayable<AlpsShowMixer>.Create(graph, inputCount);
             var mixer = playable.GetBehaviour();
             mixer.director = director;
             mixer.track = this;
             return playable;
-        }
-
-        /// <summary>
-        /// Registers what the preview writes on every fixture of every target the sequence's
-        /// tracks resolve to, each fixture once, so Timeline puts them back when the preview ends.
-        /// </summary>
-        public override void GatherProperties(PlayableDirector director, IPropertyCollector driver)
-        {
-            var sequence = Sequence;
-            if (director == null || sequence == null || sequence.tracks == null)
-            {
-                return;
-            }
-
-            var gathered = new HashSet<AlpsFixture>();
-            foreach (var track in sequence.tracks)
-            {
-                var target = ResolveTarget(director, track);
-                if (target == null)
-                {
-                    continue;
-                }
-
-                foreach (var fixture in target.Fixtures())
-                {
-                    if (fixture != null && gathered.Add(fixture))
-                    {
-                        fixture.GatherPreviewProperties(driver);
-                    }
-                }
-            }
         }
 
         // --- Lookups ---

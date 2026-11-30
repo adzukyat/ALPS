@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using UnityEditor;
 using UnityEditor.Timeline;
 using UnityEngine.Playables;
 
@@ -38,6 +39,64 @@ namespace AdzukiSoft.ALPS.Editor
         public static bool IsPlaying(PlayableDirector director)
         {
             return IsAttached(director) && director.state == PlayState.Playing;
+        }
+
+        /// <summary>Whether the Timeline window previews <paramref name="director"/> with its preview on, so the lights show it.</summary>
+        public static bool IsPreviewing(PlayableDirector director)
+        {
+            return IsAttached(director) && (PreviewOn() ?? AnimationMode.InAnimationMode());
+        }
+
+        /// <summary>
+        /// Shows on the lights what an undo or a redo left, when the Timeline window previews
+        /// <paramref name="director"/> with its preview on: the graph is rebuilt, since the clip's
+        /// length may be different, and the director evaluated now. Timeline rebuilds a graph only
+        /// when its window draws, which it does not while another tab covers it, so the
+        /// evaluation does not wait for that. Without the preview on nothing is evaluated, which
+        /// would turn it on.
+        /// </summary>
+        public static void ShowUndo(PlayableDirector director)
+        {
+            if (!IsPreviewing(director))
+            {
+                return;
+            }
+
+            TimelineEditor.Refresh(RefreshReason.ContentsModified);
+            TimelineEditor.Refresh(RefreshReason.SceneNeedsUpdate);
+        }
+
+        /// <summary>Whether the Timeline window's preview is on, or null when that cannot be read.</summary>
+        private static bool? PreviewOn()
+        {
+            Reflect();
+            try
+            {
+                var state = _stateProperty != null ? _stateProperty.GetValue(null) : null;
+                if (state != null && _previewModeProperty != null)
+                {
+                    return (bool)_previewModeProperty.GetValue(state);
+                }
+            }
+            catch (Exception)
+            {
+                // Read as unknown below.
+            }
+
+            return null;
+        }
+
+        private static void Reflect()
+        {
+            if (_reflected)
+            {
+                return;
+            }
+
+            _reflected = true;
+            _stateProperty = typeof(TimelineEditor).GetProperty("state", BindingFlags.NonPublic | BindingFlags.Static);
+            var stateType = _stateProperty != null ? _stateProperty.PropertyType : null;
+            _previewModeProperty = stateType != null ? stateType.GetProperty("previewMode", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) : null;
         }
 
         /// <summary>Whether the Timeline window is open and locked to another Timeline, so it cannot be pointed at <paramref name="director"/>.</summary>
@@ -179,14 +238,7 @@ namespace AdzukiSoft.ALPS.Editor
         /// </summary>
         private static void EnsurePreview(TimelineEditorWindow window)
         {
-            if (!_reflected)
-            {
-                _reflected = true;
-                _stateProperty = typeof(TimelineEditor).GetProperty("state", BindingFlags.NonPublic | BindingFlags.Static);
-                var stateType = _stateProperty != null ? _stateProperty.PropertyType : null;
-                _previewModeProperty = stateType != null ? stateType.GetProperty("previewMode", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance) : null;
-            }
-
+            Reflect();
             try
             {
                 var state = _stateProperty != null ? _stateProperty.GetValue(null) : null;

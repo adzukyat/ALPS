@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Timeline;
 
 namespace AdzukiSoft.ALPS
 {
@@ -59,13 +58,7 @@ namespace AdzukiSoft.ALPS
         {
         }
 
-        /// <summary>
-        /// Registers every serialized property the preview writes, so the Timeline window
-        /// reverts them when it stops previewing and the scene is not dirtied.
-        /// </summary>
-        public abstract void GatherPreviewProperties(IPropertyCollector driver);
-
-        /// <summary>Called after the Timeline window reverted the preview, to bring visuals back in line.</summary>
+        /// <summary>Called when the Timeline window stopped previewing, to put the fixture back the way it was authored.</summary>
         public virtual void RefreshAfterPreview()
         {
         }
@@ -74,7 +67,9 @@ namespace AdzukiSoft.ALPS
         /// Readies the fixture for the preview on DMX grid row <paramref name="row"/> and
         /// writes what the GPU needs to know about it into <paramref name="info"/> at
         /// <paramref name="infoOffset"/>. <paramref name="defaults"/> holds its captured
-        /// default frame at <paramref name="offset"/>.
+        /// default frame at <paramref name="offset"/>. It changes nothing a scene saves (VRSL's
+        /// fixtures take the DMX setup in their property blocks), so the Timeline window has
+        /// nothing to register and revert, and the scene is not dirtied.
         /// </summary>
         public virtual void ConfigureGpu(int row, float[] defaults, int offset, float[] info, int infoOffset)
         {

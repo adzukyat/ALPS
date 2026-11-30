@@ -363,10 +363,13 @@ namespace AdzukiSoft.ALPS.Editor
             EditorUtility.SetDirty(asset);
         }
 
-        /// <summary>Called after an undo or redo: tells the preview, since the sequence may be different.</summary>
+        /// <summary>
+        /// Called after an undo or redo. The lights show it through the preview session watcher,
+        /// which sees every undo, the window open or not.
+        /// </summary>
         public void AfterUndo()
         {
-            NotifyPreview(true);
+            _previewPending = false;
             Changed?.Invoke();
         }
 
@@ -392,7 +395,9 @@ namespace AdzukiSoft.ALPS.Editor
 
         /// <summary>
         /// Tells the preview the show changed: the driver recompiles, and the Timeline window
-        /// evaluates again, rebuilding its graph when the clip's length changed.
+        /// evaluates again now, rebuilding its graph too when the clip's length changed. The two
+        /// are asked for apart, since a rebuild waits for the Timeline window to draw, which it
+        /// does not while another tab covers it.
         /// </summary>
         private void NotifyPreview(bool rebuild)
         {
@@ -400,9 +405,12 @@ namespace AdzukiSoft.ALPS.Editor
             AlpsPreviewDriver.MarkDirty();
             if (TimelineEditor.inspectedDirector == director && director != null)
             {
-                TimelineEditor.Refresh(rebuild
-                    ? RefreshReason.ContentsModified | RefreshReason.SceneNeedsUpdate | RefreshReason.WindowNeedsRedraw
-                    : RefreshReason.SceneNeedsUpdate | RefreshReason.WindowNeedsRedraw);
+                if (rebuild)
+                {
+                    TimelineEditor.Refresh(RefreshReason.ContentsModified);
+                }
+
+                TimelineEditor.Refresh(RefreshReason.SceneNeedsUpdate | RefreshReason.WindowNeedsRedraw);
             }
         }
 

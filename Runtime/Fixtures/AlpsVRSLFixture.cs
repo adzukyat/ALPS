@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Timeline;
 using AdzukiSoft.ALPS.Vrsl;
 
 namespace AdzukiSoft.ALPS
@@ -12,9 +11,9 @@ namespace AdzukiSoft.ALPS
         [Tooltip("The VRSL fixture to drive. Found in children when left empty.")]
         public VRStageLighting_DMX_Static target;
 
-        private readonly AlpsVrslAuthoredState _authored = new AlpsVrslAuthoredState();
+        /// <summary>The renderers <see cref="SetPreviewProjection"/> hides, found when the preview first captures the fixture.</summary>
         private readonly List<Renderer> _projection = new List<Renderer>();
-        private readonly List<bool> _authoredProjection = new List<bool>();
+        private bool _captured;
 
         public override int AdapterKind => AlpsShowPlayer.AdapterVRSLDmxStatic;
 
@@ -52,46 +51,22 @@ namespace AdzukiSoft.ALPS
             }
 
             AlpsShowPlayer.CaptureVRSL(fixture, frame, offset);
-            _authored.Capture(fixture);
-
+            _captured = true;
             _projection.Clear();
-            _authoredProjection.Clear();
             CollectProjectionRenderers(_projection);
-            foreach (var renderer in _projection)
-            {
-                _authoredProjection.Add(renderer.enabled);
-            }
         }
 
         public override void RestoreAuthored(float[] frame, int offset)
         {
             var fixture = ResolveTarget();
-            if (fixture == null || !_authored.Has)
+            if (fixture == null || !_captured)
             {
                 return;
             }
 
-            // The preview put the fixture in DMX mode.
-            _authored.Restore(fixture);
+            // The preview put the fixture's property block in DMX mode.
+            AlpsVrslAuthoredState.RestorePreview(fixture);
             SetPreviewProjection(true);
-        }
-
-        public override void GatherPreviewProperties(IPropertyCollector driver)
-        {
-            var fixture = ResolveTarget();
-            if (fixture == null)
-            {
-                return;
-            }
-
-            AlpsVrslAuthoredState.Gather(driver, fixture);
-
-            var projection = new List<Renderer>();
-            CollectProjectionRenderers(projection);
-            foreach (var renderer in projection)
-            {
-                driver.AddFromName(renderer, "m_Enabled");
-            }
         }
 
         /// <summary>
@@ -117,20 +92,22 @@ namespace AdzukiSoft.ALPS
             }
         }
 
+        /// <summary>
+        /// Hides the projection through <see cref="Renderer.forceRenderingOff"/>, which a scene
+        /// does not save, so the renderers stay enabled or disabled as they were authored.
+        /// </summary>
         public override void SetPreviewProjection(bool visible)
         {
-            if (!_authored.Has)
+            if (!_captured)
             {
                 return;
             }
 
-            for (var i = 0; i < _projection.Count; i++)
+            foreach (var renderer in _projection)
             {
-                var renderer = _projection[i];
-                var enabled = visible && _authoredProjection[i];
-                if (renderer != null && renderer.enabled != enabled)
+                if (renderer != null && renderer.forceRenderingOff == visible)
                 {
-                    renderer.enabled = enabled;
+                    renderer.forceRenderingOff = !visible;
                 }
             }
         }
@@ -140,11 +117,11 @@ namespace AdzukiSoft.ALPS
             var fixture = ResolveTarget();
             if (fixture != null)
             {
-                // Rebuilds the property block from the reverted fields.
-                fixture._UpdateInstancedProperties();
+                AlpsVrslAuthoredState.RestorePreview(fixture);
             }
 
-            _authored.Clear();
+            SetPreviewProjection(true);
+            _captured = false;
         }
 
         public override void ConfigureGpu(int row, float[] defaults, int offset, float[] info, int infoOffset)
@@ -157,7 +134,7 @@ namespace AdzukiSoft.ALPS
             }
 
             AlpsShowPlayer.CaptureVRSLDmxInfo(fixture, info, infoOffset);
-            AlpsShowPlayer.ConfigureVRSLDmx(fixture, row, defaults[offset + AlpsShowLayout.FrameConeMeshLength]);
+            AlpsVrslAuthoredState.ConfigurePreview(fixture, row, defaults[offset + AlpsShowLayout.FrameConeMeshLength]);
         }
 
         private void Reset()

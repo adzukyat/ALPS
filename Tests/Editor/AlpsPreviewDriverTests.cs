@@ -1,9 +1,14 @@
 using System.Collections.Generic;
+using System.Linq;
+using AdzukiSoft.ALPS.Editor;
 using AdzukiSoft.ALPS.Vrsl;
 using NUnit.Framework;
+using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Playables;
+using UnityEngine.Timeline;
+using static AdzukiSoft.ALPS.Tests.AlpsPreviewSmokeFixtureBuilder;
 
 namespace AdzukiSoft.ALPS.Tests
 {
@@ -11,8 +16,10 @@ namespace AdzukiSoft.ALPS.Tests
     /// What the preview does to the fixtures and its own GPU objects as shows change around it:
     /// a fixture a show stops driving goes back to how it was, two directors previewing the same
     /// fixtures one after the other keep the authored look between them, the objects of a
-    /// destroyed director are freed, and a show too large for the grid says so once. The
-    /// directors are evaluated the way the Timeline window's preview evaluates them.
+    /// destroyed director are freed, a show too large for the grid says so once, nothing a scene
+    /// saves is changed, and a graph rebuilt by Timeline keeps the compile of a show nothing
+    /// changed and compiles one again that changed. The directors are evaluated the way the
+    /// Timeline window's preview evaluates them.
     /// </summary>
     public class AlpsPreviewDriverTests
     {
@@ -60,6 +67,27 @@ namespace AdzukiSoft.ALPS.Tests
             return container.GetComponentsInChildren<VRStageLighting_DMX_Static>();
         }
 
+        /// <summary>Whether VRSL draws <paramref name="light"/> in DMX mode, which is how the preview sets a fixture up.</summary>
+        private static bool InDmxMode(VRStageLighting_DMX_Static light)
+        {
+            return DrawnState.Capture(light).EnableDmx;
+        }
+
+        private static void AssertAsAuthored(VRStageLighting_DMX_Static light, string message)
+        {
+            Assert.IsTrue(DrawnState.IsAsAuthored(light, out var diagnostics), message + "\n" + diagnostics);
+            Assert.IsFalse(light.enableDMXChannels, "Its fields are as authored.");
+            Assert.AreEqual(AuthoredTint, light.lightColorTint);
+            Assert.AreEqual(AuthoredIntensity, light.globalIntensity);
+        }
+
+        /// <summary>Rebuilds the director's graph the way Timeline does on an edit of its Timeline: the old graph goes, then the new one starts.</summary>
+        private static void RebuildGraph(PlayableDirector director, double seconds = 1.0)
+        {
+            director.RebuildGraph();
+            Preview(director, seconds);
+        }
+
         /// <summary>A director whose show lights <paramref name="target"/> white for four beats.</summary>
         private static PlayableDirector Show(string name, AlpsTarget target, out AlpsSequence sequence, out AlpsSequenceTrack track)
         {
@@ -96,20 +124,18 @@ namespace AdzukiSoft.ALPS.Tests
             Preview(director);
             foreach (var light in Lights(stage))
             {
-                Assert.IsTrue(light.enableDMXChannels, "The stage reads the grid while the show drives it.");
+                Assert.IsTrue(InDmxMode(light), "The stage reads the grid while the show drives it.");
             }
 
             // The track takes the side container: it gets the stage's first row.
             AlpsShowTrack.SetTarget(director, sequence, track, side);
             AlpsPreviewDriver.MarkDirty();
             Preview(director);
-            Assert.IsTrue(Lights(side)[0].enableDMXChannels);
-            Assert.AreEqual(1, Lights(side)[0].dmxChannel);
+            Assert.IsTrue(InDmxMode(Lights(side)[0]));
+            Assert.AreEqual(1, DrawnState.Capture(Lights(side)[0]).DmxChannel);
             foreach (var light in Lights(stage))
             {
-                Assert.IsFalse(light.enableDMXChannels, $"{light.name} no longer reads the rows the show now hands to the side.");
-                Assert.AreEqual(AuthoredTint, light.lightColorTint);
-                Assert.AreEqual(AuthoredIntensity, light.globalIntensity);
+                AssertAsAuthored(light, $"{light.name} no longer reads the rows the show now hands to the side.");
             }
         }
 
@@ -124,15 +150,13 @@ namespace AdzukiSoft.ALPS.Tests
             var second = Show("Second", stage, out _, out _);
             Preview(first);
             Preview(second);
-            Assert.IsTrue(light.enableDMXChannels);
+            Assert.IsTrue(InDmxMode(light));
 
             EndPreview(first);
-            Assert.IsTrue(light.enableDMXChannels, "The second show still drives the fixture once the first one's graph is gone.");
+            Assert.IsTrue(InDmxMode(light), "The second show still drives the fixture once the first one's graph is gone.");
 
             EndPreview(second);
-            Assert.IsFalse(light.enableDMXChannels, "The last preview to go puts the fixture back.");
-            Assert.AreEqual(AuthoredTint, light.lightColorTint, "As it was authored, not as the first preview had set it up.");
-            Assert.AreEqual(AuthoredIntensity, light.globalIntensity);
+            AssertAsAuthored(light, "The last preview to go puts the fixture back, as it was authored.");
         }
 
         [Test]
@@ -181,6 +205,160 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             Assert.AreEqual(1, warnings.Count, "Every edit compiles again, and the warning is given once.");
+        }
+
+        [Test]
+        public void ThePreview_ChangesNothingASceneSaves()
+        {
+            // Stock fixtures: a mover with a projection, a multi light bar and a mesh that glows.
+            var rig = AlpsCreateMenu.CreateContainer(null);
+            AlpsCreateMenu.CreateFixture(AlpsCreateMenu.MoverSpotlight, rig);
+            AlpsCreateMenu.CreateFixture(AlpsCreateMenu.MultiLightBar, rig);
+            AlpsCreateMenu.CreateFixture(AlpsCreateMenu.ParLight, rig);
+            var director = AlpsTestShows.Director("Show", rig.GetComponent<AlpsContainer>(), out var sequence, out var track);
+            AlpsTestShows.Color(sequence, Color.red, 0f, 4f, track);
+            AlpsTestShows.Brightness(sequence, 100f, 0f, 4f, track);
+            AlpsTestShows.Move(sequence, 40f, 30f, 0f, 4f, track);
+
+            // A gobo that hides the projection, so the preview's projection switch is on.
+            var gobo = AlpsTestShows.Note(sequence, AlpsEffectKind.Gobo, 0f, 4f, track);
+            gobo.effect.goboProjectionOff = true;
+            AlpsTestShows.Fit((TimelineAsset)director.playableAsset);
+
+            var components = rig.GetComponentsInChildren<Component>(true).Where(c => c != null && !(c is Transform)).ToArray();
+            var before = components.Select(Serialized).ToArray();
+            Preview(director);
+            var show = AlpsPreviewDriver.GetShow(director);
+            Assert.Greater(show.fixtures.Count, 3, "The bar's segments are fixtures of the show.");
+            foreach (var light in rig.GetComponentsInChildren<VRStageLighting_DMX_Static>(true))
+            {
+                Assert.IsTrue(InDmxMode(light), $"{light.name} is driven.");
+            }
+
+            var projection = rig.GetComponentsInChildren<Renderer>(true).Where(r => r.forceRenderingOff).ToArray();
+            Assert.IsNotEmpty(projection, "The gobo hides the mover's projection.");
+            for (var i = 0; i < components.Length; i++)
+            {
+                Assert.AreEqual(before[i], Serialized(components[i]), $"{components[i].GetType().Name} on {components[i].name} keeps what the scene saves.");
+            }
+
+            EndPreview(director);
+            Assert.IsEmpty(rig.GetComponentsInChildren<Renderer>(true).Where(r => r.forceRenderingOff), "The projection shows again.");
+        }
+
+        /// <summary>Every serialized value of <paramref name="component"/>, as a save would write it.</summary>
+        private static string Serialized(Component component)
+        {
+            return EditorJsonUtility.ToJson(component);
+        }
+
+        // --- A graph rebuilt by Timeline ---
+
+        [Test]
+        public void ARebuiltGraph_KeepsTheCompileAndSetsTheFixturesUpAgain()
+        {
+            var stage = Container("Stage", 2);
+            var director = Show("Show", stage, out _, out _);
+            Preview(director);
+            var show = AlpsPreviewDriver.GetShow(director);
+            var frames = AlpsPreviewDriver.GetFrames(director);
+
+            // Timeline rebuilds the graph when another track of the Timeline is edited: the old
+            // graph puts the fixtures back, and the new one plays the same show.
+            AlpsPreviewDriver.Release(director);
+            foreach (var light in Lights(stage))
+            {
+                AssertAsAuthored(light, "The graph that went put the fixture back.");
+            }
+
+            RebuildGraph(director);
+            Assert.AreSame(show, AlpsPreviewDriver.GetShow(director), "The show is not compiled again.");
+            Assert.AreSame(frames, AlpsPreviewDriver.GetFrames(director), "The GPU objects stay.");
+            for (var i = 0; i < 2; i++)
+            {
+                var drawn = DrawnState.Capture(Lights(stage)[i]);
+                Assert.IsTrue(drawn.EnableDmx, "The new graph sets the fixture up again.");
+                Assert.AreEqual(13 * i + 1, drawn.DmxChannel, "On its own row.");
+            }
+
+            var lit = AlpsGpuShow.ReadFrames(AlpsPreviewDriver.GetFrames(director), 2);
+            Assert.AreEqual(100f, lit[AlpsShowLayout.FrameBrightness], 0.01f, "And draws it.");
+        }
+
+        [Test]
+        public void ARebuiltGraph_CompilesAgainWhatChangedWithoutBeingTold()
+        {
+            var stage = Container("Stage", 2);
+            var side = Container("Side", 1);
+            var director = Show("Show", stage, out var sequence, out var track);
+            Preview(director);
+            var show = AlpsPreviewDriver.GetShow(director);
+
+            // None of these tells the preview; the rebuilt graph finds them.
+            AlpsShowTrack.SetTarget(director, sequence, track, side);
+            RebuildGraph(director);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director), "A target set on the director.");
+            CollectionAssert.AreEqual(side.Fixtures(), AlpsPreviewDriver.GetShow(director).fixtures);
+            show = AlpsPreviewDriver.GetShow(director);
+
+            var added = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            added.transform.SetParent(side.transform, false);
+            var vrsl = added.AddComponent<VRStageLighting_DMX_Static>();
+            vrsl.objRenderers = new[] { added.GetComponent<MeshRenderer>() };
+            added.AddComponent<AlpsVRSLFixture>().target = vrsl;
+            RebuildGraph(director);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director), "A fixture added to the target.");
+            Assert.AreEqual(2, AlpsPreviewDriver.GetShow(director).fixtures.Count);
+            show = AlpsPreviewDriver.GetShow(director);
+
+            sequence.notes.RemoveAt(sequence.notes.Count - 1);
+            RebuildGraph(director);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director), "A note removed.");
+            show = AlpsPreviewDriver.GetShow(director);
+
+            var clip = AlpsShowTrack.FindClip(director);
+            clip.start = 0.5;
+            RebuildGraph(director);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director), "The show clip moved.");
+            Assert.AreEqual(0.5, AlpsPreviewDriver.GetShow(director).sequenceStart, 1e-9);
+            show = AlpsPreviewDriver.GetShow(director);
+
+            var asset = AlpsShowTrack.FindClipAsset(director);
+            asset.sequence = new AlpsSequence(asset.sequence);
+            RebuildGraph(director);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director), "The clip given another sequence.");
+            show = AlpsPreviewDriver.GetShow(director);
+
+            AlpsShowTrack.Find(director).muted = true;
+            RebuildGraph(director);
+            Assert.IsFalse(AlpsPreviewDriver.GetShow(director).HasNotes, "The show track muted.");
+        }
+
+        [Test]
+        public void AnEditOrAnUndo_CompilesAgainWithoutARebuiltGraph()
+        {
+            var stage = Container("Stage", 1);
+            var director = Show("Show", stage, out var sequence, out _);
+            Preview(director);
+            var show = AlpsPreviewDriver.GetShow(director);
+
+            // An edit of a value keeps every size of the sequence, so it is the mark that tells.
+            sequence.notes.Single(n => n.kind == AlpsEffectKind.Brightness).effect.level = new AlpsSpreadValue(40f);
+            AlpsPreviewDriver.MarkDirty();
+            Preview(director, 1.1);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director), "An edit marks the preview dirty.");
+            show = AlpsPreviewDriver.GetShow(director);
+
+            var asset = AlpsShowTrack.FindClipAsset(director);
+            Undo.RecordObject(asset, "Level");
+            asset.sequence.notes.Single(n => n.kind == AlpsEffectKind.Brightness).effect.level = new AlpsSpreadValue(70f);
+            Undo.IncrementCurrentGroup();
+            var revision = AlpsPreviewDriver.Revision;
+            Undo.PerformUndo();
+            Assert.Greater(AlpsPreviewDriver.Revision, revision, "An undo marks the preview dirty.");
+            Preview(director, 1.2);
+            Assert.AreNotSame(show, AlpsPreviewDriver.GetShow(director));
+            Undo.ClearAll();
         }
     }
 }

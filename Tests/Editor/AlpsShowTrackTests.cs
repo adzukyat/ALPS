@@ -218,8 +218,11 @@ namespace AdzukiSoft.ALPS.Tests
         }
 
         [Test]
-        public void GatherProperties_RegistersEveryFixtureOnce()
+        public void GatherProperties_RegistersNothing()
         {
+            // The preview changes nothing a scene saves, so the Timeline window has nothing to
+            // put back, and registering a property costs it about a quarter of a millisecond on
+            // every rebuild of its graph.
             var timeline = NewTimeline();
             var track = AlpsShowTrack.CreateIn(timeline);
             var director = NewDirector(timeline);
@@ -232,14 +235,10 @@ namespace AdzukiSoft.ALPS.Tests
             AlpsShowTrack.SetTarget(director, sequence, sequence.AddTrack(), fixture);
             sequence.AddTrack();
 
-            var expected = new CountingCollector();
-            fixture.GatherPreviewProperties(expected);
             var collector = new CountingCollector();
             track.GatherProperties(director, collector);
 
-            Assert.Greater(expected.Registered.Count, 0);
-            CollectionAssert.AreEqual(expected.Registered, collector.Registered,
-                "The fixture of both tracks is registered once, and the track with no target adds nothing.");
+            CollectionAssert.IsEmpty(collector.Registered);
         }
 
         private TimelineAsset NewTimeline()

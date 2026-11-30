@@ -1,16 +1,20 @@
+using System;
 using System.Collections;
 using System.Linq;
+using System.Reflection;
 using AdzukiSoft.ALPS.Editor;
 using AdzukiSoft.ALPS.Vrsl;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditor.Timeline;
 using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.Playables;
 using UnityEngine.TestTools;
 using UnityEngine.Timeline;
 using UnityEngine.UIElements;
+using Object = UnityEngine.Object;
 
 namespace AdzukiSoft.ALPS.Tests
 {
@@ -21,6 +25,11 @@ namespace AdzukiSoft.ALPS.Tests
     /// next time the director evaluates, which is what the Timeline window's preview does. The
     /// frames are read back from what the preview drew on the GPU, on fixtures with VRSL's own
     /// script, so these need a graphics device.
+    ///
+    /// The tests of an undo preview the director through Unity's Timeline window, as a person
+    /// does, docked behind another window so it does not draw, as when a tab covers it: Timeline
+    /// rebuilds its graph only when its window draws, and nothing evaluates the director but
+    /// what the editor itself does, so the frames read are what the lights show.
     /// </summary>
     public class AlpsSequencerPreviewTests
     {
@@ -64,6 +73,8 @@ namespace AdzukiSoft.ALPS.Tests
             {
                 _window.Close();
             }
+
+            CloseTimelineWindow();
 
             RenderTexture.active = null;
             AlpsStrings.Language = _language;
@@ -220,6 +231,115 @@ namespace AdzukiSoft.ALPS.Tests
 
         private sealed class CardsWindow : EditorWindow
         {
+        }
+
+        // --- The Timeline window's preview ---
+
+        private TimelineCover _cover;
+
+        /// <summary>A window for Unity's Timeline window to be docked behind.</summary>
+        private sealed class TimelineCover : EditorWindow
+        {
+        }
+
+        /// <summary>
+        /// Opens Unity's Timeline window on the director with its preview on at
+        /// <paramref name="seconds"/>, docked behind a window of its own so it does not draw.
+        /// </summary>
+        private IEnumerator PreviewInHiddenTimelineWindow(double seconds)
+        {
+            _cover = EditorWindow.GetWindow<TimelineCover>("Cover");
+            _cover.position = new Rect(60, 60, 900, 500);
+            var timelineType = typeof(TimelineEditorWindow).Assembly.GetType("UnityEditor.Timeline.TimelineWindow");
+            var getWindow = typeof(EditorWindow).GetMethods(BindingFlags.Public | BindingFlags.Static).Single(m =>
+                m.Name == "GetWindow" && m.IsGenericMethod && m.GetParameters().Select(p => p.ParameterType)
+                    .SequenceEqual(new[] { typeof(string), typeof(bool), typeof(Type[]) }));
+            var timeline = (TimelineEditorWindow)getWindow.MakeGenericMethod(timelineType)
+                .Invoke(null, new object[] { "Timeline", false, new[] { typeof(TimelineCover) } });
+            timeline.SetTimeline(_director);
+            for (var i = 0; i < 3; i++)
+            {
+                yield return null;
+            }
+
+            Assert.IsTrue(new AlpsSequencerTransport().Seek(_director, seconds), "The Timeline window previews the director.");
+            _cover.Focus();
+            for (var i = 0; i < 4; i++)
+            {
+                yield return null;
+            }
+
+            Assert.IsTrue(AlpsSequencerTransport.IsPreviewing(_director), "The preview is on.");
+
+            // A rebuild asked of a Timeline window that draws is taken up on its next draw.
+            var state = typeof(TimelineEditor).GetProperty("state", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            var rebuild = state.GetType().GetProperty("rebuildGraph", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+            TimelineEditor.Refresh(RefreshReason.ContentsModified);
+            for (var i = 0; i < 4; i++)
+            {
+                yield return null;
+            }
+
+            Assert.IsTrue((bool)rebuild.GetValue(state), "The Timeline window lies behind the cover and does not draw.");
+        }
+
+        /// <summary>Turns the Timeline window's preview on or off, as its preview button does.</summary>
+        private static void SetTimelinePreview(bool on)
+        {
+            var state = typeof(TimelineEditor).GetProperty("state", BindingFlags.NonPublic | BindingFlags.Static).GetValue(null);
+            state.GetType().GetProperty("previewMode", BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance).SetValue(state, on);
+        }
+
+        private void CloseTimelineWindow()
+        {
+            var timeline = TimelineEditor.GetWindow();
+            if (timeline != null)
+            {
+                timeline.Close();
+            }
+
+            if (_cover != null)
+            {
+                _cover.Close();
+                _cover = null;
+            }
+        }
+
+        /// <summary>
+        /// The brightness the lights show for <paramref name="fixture"/> now: what the preview last
+        /// drew, without evaluating the director.
+        /// </summary>
+        private float ShownBrightness(AlpsFixture fixture)
+        {
+            var frames = AlpsPreviewDriver.GetFrames(_director);
+            Assert.NotNull(frames, "The preview drew.");
+            var fixtures = AlpsGpuShow.ReadFrames(frames, frames.height);
+            var index = _shownFixtures.IndexOf(fixture);
+            return index < 0 ? -1f : fixtures[index * AlpsShowLayout.FrameStride + AlpsShowLayout.FrameBrightness];
+        }
+
+        /// <summary>The fixtures of the show the frames are drawn for, in order, read when it is first previewed.</summary>
+        private System.Collections.Generic.List<AlpsFixture> _shownFixtures = new System.Collections.Generic.List<AlpsFixture>();
+
+        /// <summary>
+        /// Waits until the lights show <paramref name="expected"/> for <paramref name="fixture"/>,
+        /// at most a few dozen editor updates: the editor evaluates a director it was asked to on
+        /// a later update, not on the next one.
+        /// </summary>
+        private IEnumerator Shows(AlpsFixture fixture, float expected)
+        {
+            for (var i = 0; i < 30 && Mathf.Abs(ShownBrightness(fixture) - expected) > Tolerance; i++)
+            {
+                yield return null;
+            }
+        }
+
+        private static IEnumerator Frames(int count)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                yield return null;
+            }
         }
 
         // --- Tests ---
@@ -381,6 +501,132 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.AreEqual(4f, Sequence.notes.Single(n => n.kind == AlpsEffectKind.Brightness).start, 1e-6f);
             Assert.AreEqual(0f, BrightnessAt(5.25, StageFixture), Tolerance, "A second later than before.");
             Assert.AreEqual(100f, BrightnessAt(6.25, StageFixture), Tolerance);
+        }
+
+        [UnityTest]
+        public IEnumerator AnUndoAndARedoOfANote_ReachTheLightsAtOnce()
+        {
+            yield return OpenShow();
+            _shownFixtures = _stage.Fixtures();
+            yield return PreviewInHiddenTimelineWindow(3.0);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "Nothing lights the stage yet.");
+
+            yield return Draw(0, AlpsEffectKind.Brightness, 2.0, 4.0);
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The note drawn lights the stage.");
+
+            Undo.PerformUndo();
+            yield return Shows(StageFixture, 0f);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The undo darkens it without the playhead moving.");
+
+            Undo.PerformRedo();
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "And the redo lights it again.");
+        }
+
+        [UnityTest]
+        public IEnumerator AnUndoOfATarget_TheTempoAndTheFirstBeat_ReachTheLightsAtOnce()
+        {
+            yield return OpenShow();
+            AlpsTestShows.Brightness(Sequence, 100f, 2f, 2f, Sequence.tracks[0]);
+            AlpsPreviewDriver.MarkDirty();
+            _shownFixtures = _stage.Fixtures();
+            yield return PreviewInHiddenTimelineWindow(3.0);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "Beats 2 to 4 light the stage at three seconds.");
+
+            // The tempo: at 120 BPM the note is over by two seconds.
+            Assert.IsTrue(_window.Document.Edit("Tempo", s =>
+            {
+                s.bpm = 120f;
+                return true;
+            }));
+            yield return Shows(StageFixture, 0f);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The tempo moves the note away.");
+            Undo.PerformUndo();
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "Its undo brings it back.");
+
+            // The first beat: a second later, beat 2 comes at three seconds, so the note is still on.
+            Assert.IsTrue(_window.Document.Edit("First Beat", s =>
+            {
+                s.firstBeatSeconds = 1.5f;
+                return true;
+            }));
+            yield return Shows(StageFixture, 0f);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "Beat 2 comes at 3.5 seconds now.");
+            Undo.PerformUndo();
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "Its undo brings the beat back.");
+
+            // The target: the track takes the side container, and the stage goes dark.
+            Assert.IsTrue(_window.Document.SetTarget(Sequence.tracks[0], _side));
+            _shownFixtures = _side.Fixtures();
+            yield return Shows(_side.Fixtures()[0], 100f);
+            Assert.AreEqual(100f, ShownBrightness(_side.Fixtures()[0]), Tolerance, "The side is lit once it is the target.");
+            Undo.PerformUndo();
+            _shownFixtures = _stage.Fixtures();
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The undo gives the stage the track back.");
+            Undo.PerformRedo();
+            _shownFixtures = _side.Fixtures();
+            yield return Shows(_side.Fixtures()[0], 100f);
+            Assert.AreEqual(100f, ShownBrightness(_side.Fixtures()[0]), Tolerance, "And the redo the side.");
+        }
+
+        [UnityTest]
+        public IEnumerator AnUndoWithTheWindowClosed_AndOfTheShowClipsPlace_ReachTheLights()
+        {
+            yield return OpenShow();
+            _shownFixtures = _stage.Fixtures();
+            yield return PreviewInHiddenTimelineWindow(3.0);
+            yield return Draw(0, AlpsEffectKind.Brightness, 2.0, 4.0);
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance);
+
+            // Moving the show clip in the Timeline window: two seconds later, the note has not
+            // started at three.
+            var track = AlpsShowTrack.Find(_director);
+            Undo.RegisterCompleteObjectUndo(track, "Timeline Move Clip");
+            track.ShowClip.start = 2.0;
+            Undo.IncrementCurrentGroup();
+            new AlpsSequencerTransport().Seek(_director, 3.0);
+            yield return Shows(StageFixture, 0f);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The clip moved the note away.");
+            Undo.PerformUndo();
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(0.0, track.ShowClip.start, 1e-9);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The undo of the clip's place reaches the lights.");
+
+            // With the ALPS Timeline window closed, an undo of its note still does.
+            _window.Close();
+            _window = null;
+            yield return null;
+            Undo.PerformUndo();
+            yield return Shows(StageFixture, 0f);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The undo of the note reaches the lights with the window closed.");
+        }
+
+        [UnityTest]
+        public IEnumerator AnUndoWithoutThePreviewOn_EvaluatesNothing()
+        {
+            yield return OpenShow();
+            _cover = EditorWindow.GetWindow<TimelineCover>("Cover");
+            var timeline = TimelineEditor.GetOrCreateWindow();
+            timeline.SetTimeline(_director);
+            yield return Frames(3);
+            SetTimelinePreview(false);
+            yield return Frames(2);
+            Assert.IsFalse(AlpsSequencerTransport.IsPreviewing(_director), "The Timeline window shows the director without its preview.");
+
+            var asset = AlpsShowTrack.FindClipAsset(_director);
+            Undo.RecordObject(asset, "Tempo");
+            asset.sequence.bpm = 90f;
+            Undo.IncrementCurrentGroup();
+            Undo.PerformUndo();
+            yield return Frames(2);
+            Assert.AreEqual(Bpm, asset.sequence.bpm, 1e-6f);
+            Assert.IsFalse(AnimationMode.InAnimationMode(), "The undo did not turn the preview on, which evaluating the director would.");
+            Assert.IsFalse(AlpsSequencerTransport.IsPreviewing(_director));
         }
     }
 }

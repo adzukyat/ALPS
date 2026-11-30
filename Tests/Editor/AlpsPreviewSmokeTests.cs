@@ -65,6 +65,10 @@ namespace AdzukiSoft.ALPS.Tests
                 var length = Mathf.InverseLerp(AlpsShowPlayer.VrslMinConeLength, AlpsShowPlayer.VrslMaxConeLength, authored[i].ConeLength) * AlpsShowPlayer.ModelConeLengthLimit;
                 Assert.AreEqual(length, Channel(AlpsShowLayout.FrameConeLength), Tolerance, "No note sets the cone's length, so it keeps the fixture's.");
                 Assert.AreEqual(Gobo, Channel(AlpsShowLayout.FrameGobo), Tolerance);
+
+                // VRSL takes the DMX setup in its property block; what the scene saves stays.
+                var fields = FixtureState.Capture(context.Fixtures[i]);
+                Assert.AreEqual(authored[i].ToString(), fields.ToString(), "The fixture's fields stay as they were authored.");
             }
         }
 
@@ -173,13 +177,10 @@ namespace AdzukiSoft.ALPS.Tests
                     track.GatherProperties(context.Director, collector);
                 }
 
-                foreach (var fixture in context.Fixtures)
-                {
-                    Assert.That(collector.Registered, Has.Some.EqualTo(((Component)fixture, "enableDMXChannels")));
-                    Assert.That(collector.Registered, Has.Some.EqualTo(((Component)fixture, "lightColorTint.b")));
-                }
-
-                Assert.AreEqual(1f, context.Sample(BaseTime)[0].Intensity, Tolerance, "The preview drives the fixtures.");
+                CollectionAssert.IsEmpty(collector.Registered, "The preview changes nothing the Timeline window has to put back.");
+                var drawn = context.Sample(BaseTime);
+                Assert.IsTrue(drawn[0].EnableDmx, "The preview drives the fixtures.");
+                Assert.AreEqual(1f, drawn[0].Intensity, Tolerance);
             }
             finally
             {
@@ -279,7 +280,7 @@ namespace AdzukiSoft.ALPS.Tests
             var states = context.Sample(BaseTime);
             var baseLength = 1.5f;
             Assert.AreEqual(baseLength, states[0].MaxConeLength, Tolerance, "The cone stretches from the mesh.");
-            Assert.AreEqual(AlpsShowPlayer.VrslMaxConeLength, states[0].ConeLength, Tolerance, "The fade along the cone is left open.");
+            Assert.AreEqual(Mathf.Abs(AlpsShowPlayer.VrslMaxConeLength - 10.5f), states[0].ConeLength, Tolerance, "The fade along the cone is left open.");
 
             // The fine pan channel stretches the mesh by 4 per unit on top of the base length.
             var grid = (RenderTexture)Shader.GetGlobalTexture("_Udon_DMXGridRenderTexture");
@@ -309,6 +310,7 @@ namespace AdzukiSoft.ALPS.Tests
                 Assert.AreEqual(authored[i].Pan, restored.Pan, Tolerance, diagnostics);
                 Assert.AreEqual(authored[i].Color, restored.Color, diagnostics);
                 Assert.AreEqual(authored[i].Gobo, restored.Gobo, diagnostics);
+                Assert.IsTrue(DrawnState.IsAsAuthored(context.Fixtures[i], out var drawn), "VRSL draws it as authored again.\n" + drawn);
             }
         }
 

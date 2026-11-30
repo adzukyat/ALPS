@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Timeline;
 using AdzukiSoft.ALPS.Vrsl;
 
 namespace AdzukiSoft.ALPS
@@ -33,7 +32,7 @@ namespace AdzukiSoft.ALPS
         [Tooltip("The VRSL multi light bar to drive. Found in children when left empty.")]
         public VRStageLighting_DMX_Static target;
 
-        private readonly AlpsVrslAuthoredState _authored = new AlpsVrslAuthoredState();
+        private bool _captured;
 
         /// <summary>Whether a VRSL fixture is drawn with the multi light bar's shader.</summary>
         public static bool IsMultiLightBar(VRStageLighting_DMX_Static fixture)
@@ -100,28 +99,16 @@ namespace AdzukiSoft.ALPS
             }
 
             AlpsShowPlayer.CaptureVRSL(fixture, frame, offset);
-            // Every segment asks in turn, and only the first finds the bar as it was authored.
-            if (!_authored.Has)
-            {
-                _authored.Capture(fixture);
-            }
+            _captured = true;
         }
 
+        /// <summary>Puts the bar back as it was authored once the preview ends.</summary>
         public void RestoreAuthored()
         {
             var fixture = ResolveTarget();
-            if (fixture != null)
+            if (fixture != null && _captured)
             {
-                _authored.Restore(fixture);
-            }
-        }
-
-        public void GatherPreviewProperties(IPropertyCollector driver)
-        {
-            var fixture = ResolveTarget();
-            if (fixture != null)
-            {
-                AlpsVrslAuthoredState.Gather(driver, fixture);
+                AlpsVrslAuthoredState.RestorePreview(fixture);
             }
         }
 
@@ -130,20 +117,19 @@ namespace AdzukiSoft.ALPS
             var fixture = ResolveTarget();
             if (fixture != null)
             {
-                // Rebuilds the property block from the reverted fields.
-                fixture._UpdateInstancedProperties();
+                AlpsVrslAuthoredState.RestorePreview(fixture);
             }
 
-            _authored.Clear();
+            _captured = false;
         }
 
-        /// <summary>Puts the bar in DMX mode with its first channel on <paramref name="row"/>.</summary>
+        /// <summary>Puts the bar's property block in DMX mode with its first channel on <paramref name="row"/>.</summary>
         public void ConfigureDmx(int row)
         {
             var fixture = ResolveTarget();
             if (fixture != null)
             {
-                AlpsShowPlayer.ConfigureVRSLDmx(fixture, row, fixture.maxConeLength);
+                AlpsVrslAuthoredState.ConfigurePreview(fixture, row, fixture.maxConeLength);
             }
         }
 
