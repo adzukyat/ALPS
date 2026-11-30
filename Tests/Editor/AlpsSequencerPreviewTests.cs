@@ -332,6 +332,16 @@ namespace AdzukiSoft.ALPS.Tests
             {
                 yield return null;
             }
+
+        }
+
+        /// <summary>
+        /// Asserts the Timeline window still previews the director: a preview it ended leaves
+        /// the last frames drawn, which would pass for the lights.
+        /// </summary>
+        private void AssertPreviewing(string after)
+        {
+            Assert.IsTrue(AlpsSequencerTransport.IsPreviewing(_director), "The Timeline window previews the show after " + after + ".");
         }
 
         private static IEnumerator Frames(int count)
@@ -518,10 +528,12 @@ namespace AdzukiSoft.ALPS.Tests
             Undo.PerformUndo();
             yield return Shows(StageFixture, 0f);
             Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The undo darkens it without the playhead moving.");
+            AssertPreviewing("the undo");
 
             Undo.PerformRedo();
             yield return Shows(StageFixture, 100f);
             Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "And the redo lights it again.");
+            AssertPreviewing("the redo");
         }
 
         [UnityTest]
@@ -545,6 +557,7 @@ namespace AdzukiSoft.ALPS.Tests
             Undo.PerformUndo();
             yield return Shows(StageFixture, 100f);
             Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "Its undo brings it back.");
+            AssertPreviewing("the undo of the tempo");
 
             // The first beat: a second later, beat 2 comes at three seconds, so the note is still on.
             Assert.IsTrue(_window.Document.Edit("First Beat", s =>
@@ -557,6 +570,7 @@ namespace AdzukiSoft.ALPS.Tests
             Undo.PerformUndo();
             yield return Shows(StageFixture, 100f);
             Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "Its undo brings the beat back.");
+            AssertPreviewing("the undo of the first beat");
 
             // The target: the track takes the side container, and the stage goes dark.
             Assert.IsTrue(_window.Document.SetTarget(Sequence.tracks[0], _side));
@@ -567,10 +581,12 @@ namespace AdzukiSoft.ALPS.Tests
             _shownFixtures = _stage.Fixtures();
             yield return Shows(StageFixture, 100f);
             Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The undo gives the stage the track back.");
+            AssertPreviewing("the undo of the target");
             Undo.PerformRedo();
             _shownFixtures = _side.Fixtures();
             yield return Shows(_side.Fixtures()[0], 100f);
             Assert.AreEqual(100f, ShownBrightness(_side.Fixtures()[0]), Tolerance, "And the redo the side.");
+            AssertPreviewing("the redo of the target");
         }
 
         [UnityTest]
@@ -596,6 +612,7 @@ namespace AdzukiSoft.ALPS.Tests
             yield return Shows(StageFixture, 100f);
             Assert.AreEqual(0.0, track.ShowClip.start, 1e-9);
             Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The undo of the clip's place reaches the lights.");
+            AssertPreviewing("the undo of the clip's place");
 
             // With the ALPS Timeline window closed, an undo of its note still does.
             _window.Close();
@@ -604,6 +621,62 @@ namespace AdzukiSoft.ALPS.Tests
             Undo.PerformUndo();
             yield return Shows(StageFixture, 0f);
             Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The undo of the note reaches the lights with the window closed.");
+            AssertPreviewing("the undo with the window closed");
+        }
+
+        [UnityTest]
+        public IEnumerator SelectingInTheWindow_AndItsUndo_KeepTheTimelineWindowsPreviewPlaying()
+        {
+            yield return OpenShow();
+            _shownFixtures = _stage.Fixtures();
+            yield return PreviewInHiddenTimelineWindow(3.0);
+            Assert.IsTrue(new AlpsSequencerTransport().Play(_director, 3.0));
+            yield return Frames(2);
+            Assert.AreEqual(PlayState.Playing, _director.state, "Timeline plays the show.");
+
+            // The note drawn is selected, which makes the window's selection object the
+            // editor's: the Timeline window, which has no focus, ends its preview on that, and
+            // gets it back where it was, still playing.
+            yield return Draw(0, AlpsEffectKind.Brightness, 0.0, 16.0);
+            yield return Frames(3);
+            Assert.AreSame(_window.SelectionObject, Selection.activeObject, "The note drawn is the Inspector's.");
+            Assert.IsTrue(AlpsSequencerTransport.IsPreviewing(_director), "The Timeline window previews the show still.");
+            Assert.AreEqual(PlayState.Playing, _director.state, "And plays it on.");
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The note drawn lights the stage.");
+            new AlpsSequencerTransport().Pause(_director);
+            yield return Frames(2);
+
+            // The first undo takes the note, the second the selection object; the redos bring
+            // both back.
+            Undo.PerformUndo();
+            yield return Shows(StageFixture, 0f);
+            Assert.AreEqual(0f, ShownBrightness(StageFixture), Tolerance, "The undo of the note reaches the lights.");
+            Undo.PerformUndo();
+            yield return Frames(3);
+            Assert.AreNotSame(_window.SelectionObject, Selection.activeObject, "The second undo took the selection object away.");
+            Assert.IsTrue(AlpsSequencerTransport.IsPreviewing(_director), "The preview stays on through it.");
+            Undo.PerformRedo();
+            yield return Frames(3);
+            Assert.AreSame(_window.SelectionObject, Selection.activeObject, "The redo brings the selection object back.");
+            Assert.IsTrue(AlpsSequencerTransport.IsPreviewing(_director), "And the preview stays on.");
+            Undo.PerformRedo();
+            yield return Shows(StageFixture, 100f);
+            Assert.AreEqual(100f, ShownBrightness(StageFixture), Tolerance, "The redo of the note reaches the lights.");
+
+            // Anything else selected is the Timeline window's to follow as it does.
+            var other = ScriptableObject.CreateInstance<ScriptableObject>();
+            try
+            {
+                Selection.activeObject = other;
+                yield return Frames(3);
+                Assert.IsFalse(AlpsSequencerTransport.IsPreviewing(_director), "Selecting something else ends the preview, as the Timeline window does.");
+            }
+            finally
+            {
+                Selection.activeObject = null;
+                Object.DestroyImmediate(other);
+            }
         }
 
         [UnityTest]

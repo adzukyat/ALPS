@@ -451,5 +451,26 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.IsTrue(selection == null, "The selection object goes with its window.");
             Assert.IsTrue(Selection.activeObject == null);
         }
+
+        [UnityTest]
+        public IEnumerator ClosingTheWindow_LeavesNoStepBeforeTheLastEdit()
+        {
+            yield return Open();
+            var id = Note(0).id;
+            _window.State.Select(new[] { id });
+            yield return Frames(2);
+            Assert.IsTrue(_window.View.Edit("Lag", s =>
+            {
+                s.FindNote(id).lag = 0.5f;
+                return true;
+            }));
+            _window.Close();
+            _window = null;
+            yield return Frames(2);
+
+            Undo.PerformUndo();
+            yield return null;
+            Assert.AreEqual(0f, _sample.Sequence.FindNote(id).lag, 1e-6f, "The first undo after closing takes back the last edit.");
+        }
     }
 }

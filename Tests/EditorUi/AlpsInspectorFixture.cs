@@ -7,7 +7,7 @@ namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
     /// What the layout tests measure, at its widest rather than at the model's defaults: shows
-    /// for the ALPS Timeline's inspector pane (a note of every kind with spreads, a gradient, an
+    /// for the ALPS Timeline's cards (a note of every kind with spreads, a gradient, an
     /// open gobo picker and two values where a motion has them; one note; a track), and the
     /// container's arrangement.
     /// </summary>

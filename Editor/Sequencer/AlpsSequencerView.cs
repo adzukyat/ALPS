@@ -32,7 +32,7 @@ namespace AdzukiSoft.ALPS.Editor
     }
 
     /// <summary>
-    /// The ALPS timeline: the timeline pane in UI Toolkit. A toolbar, a ruler in bars
+    /// The ALPS timeline in UI Toolkit. A toolbar, a ruler in bars
     /// and beats that goes on as far as one scrolls, and per track a row with its target, the
     /// triangle that folds it and a summary of its notes, and a lane per effect kind.
     ///

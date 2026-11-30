@@ -607,6 +607,10 @@ namespace AdzukiSoft.ALPS.Tests
             var tap = typeof(AlpsSequencerWindow).GetMethod("TapShortcut", BindingFlags.Static | BindingFlags.NonPublic);
             var tool = typeof(AlpsSequencerWindow).GetMethod("SelectToolShortcut", BindingFlags.Static | BindingFlags.NonPublic);
             var arguments = new ShortcutArguments { context = _window };
+            var steps = new[] { "PreviousFrameShortcut", "NextFrameShortcut", "GoToStartShortcut", "GoToEndShortcut" }
+                .Select(name => typeof(AlpsSequencerWindow).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic)).ToArray();
+            Assert.IsTrue(steps.All(step => step != null), "The transport has its shortcuts.");
+            void Step(int index) => steps[index].Invoke(null, new object[] { arguments });
 
             // The cards are in the Inspector, another window, which the window's shortcuts never
             // reach; in the window itself the tempo box is typed into.
@@ -619,10 +623,33 @@ namespace AdzukiSoft.ALPS.Tests
             tool.Invoke(null, new object[] { arguments });
             Assert.AreEqual(count, Sequence.notes.Count, "T taps nothing while typing.");
             Assert.AreEqual(AlpsSequencerTool.Note, _window.State.Tool, "V picks no tool while typing.");
+            var playhead = _window.PlayheadSeconds;
+            for (var i = 0; i < steps.Length; i++)
+            {
+                Step(i);
+            }
+
+            Assert.AreEqual(playhead, _window.PlayheadSeconds, 1e-9, ", and . move no playhead while typing, with Shift or without.");
 
             _window.View.Focus();
             yield return null;
             Assert.IsFalse(_window.View.TypingInText());
+
+            // With the timeline focused they step and jump, and the notes stay selected, in the
+            // window and in the Inspector.
+            Step(1);
+            var on = _window.PlayheadSeconds;
+            Assert.Greater(on, playhead, ". steps a frame on.");
+            Step(0);
+            Assert.Less(_window.PlayheadSeconds, on, ", steps a frame back.");
+            Step(3);
+            Assert.AreEqual(_window.View.EndSeconds(), _window.PlayheadSeconds, 1e-6, "Shift+. goes to the end.");
+            Step(2);
+            Assert.AreEqual(0.0, _window.PlayheadSeconds, 1e-9, "Shift+, to the start.");
+            yield return null;
+            CollectionAssert.AreEquivalent(new[] { note.id }, _window.State.Selection, "The notes stay selected.");
+            Assert.AreSame(_window.SelectionObject, Selection.activeObject, "And the Inspector shows them still.");
+            _window.Seek(AlpsTempoMap.SecondsAt(Sequence, 6.0));
             tap.Invoke(null, new object[] { arguments });
             Assert.AreEqual(count + 1, Sequence.notes.Count, "With the timeline focused, T taps a note at the playhead.");
             tool.Invoke(null, new object[] { arguments });

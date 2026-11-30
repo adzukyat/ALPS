@@ -732,7 +732,7 @@ namespace AdzukiSoft.ALPS.Editor
             return button;
         }
 
-        /// <summary>A card that remembers whether it is folded, the first of the pane without the space above it.</summary>
+        /// <summary>A card that remembers whether it is folded, the first of the cards without the space above it.</summary>
         private AlpsEffectCard Card(string key, string title, string description, bool actions = false, bool delete = true)
         {
             var card = new AlpsEffectCard(title, description, actions, delete) { name = "alps-seq-card-" + key };

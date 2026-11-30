@@ -66,6 +66,25 @@ namespace AdzukiSoft.ALPS.Editor
             TimelineEditor.Refresh(RefreshReason.SceneNeedsUpdate);
         }
 
+        /// <summary>
+        /// Turns the Timeline window's preview of <paramref name="director"/> on again at
+        /// <paramref name="directorTime"/>, playing when <paramref name="play"/>, and evaluates it,
+        /// for when the Timeline window ended it or lost its graph on a change it was not asked
+        /// to act on (<see cref="AlpsPreviewSessionWatcher"/>). Returns false when the Timeline
+        /// window no longer shows the director.
+        /// </summary>
+        public static bool Resume(PlayableDirector director, double directorTime, bool play)
+        {
+            var window = TimelineEditor.GetWindow();
+            if (window == null || !IsAttached(director))
+            {
+                return false;
+            }
+
+            Apply(window, directorTime, play);
+            return true;
+        }
+
         /// <summary>Whether the Timeline window's preview is on, or null when that cannot be read.</summary>
         private static bool? PreviewOn()
         {

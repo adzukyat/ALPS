@@ -434,8 +434,8 @@ namespace AdzukiSoft.ALPS.Editor
 
         /// <summary>
         /// An edit from a palette. Colours picked one after another in the picker, which sends
-        /// one per move of the pointer, join one undo step, and the pane stays as it is, since
-        /// building it again would cut the picker off from the field it edits.
+        /// one per move of the pointer, join one undo step, and the cards stay as they are, since
+        /// building them again would cut the picker off from the field it edits.
         /// </summary>
         private void PaletteChange(string undoName, string key, Scope scope, Action<AlpsSequence, List<AlpsNote>> apply, bool quiet)
         {

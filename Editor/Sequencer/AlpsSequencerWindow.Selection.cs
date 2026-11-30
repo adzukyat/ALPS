@@ -44,11 +44,9 @@ namespace AdzukiSoft.ALPS.Editor
                 return;
             }
 
-            if (ShowsSelection)
-            {
-                Selection.activeObject = null;
-            }
-
+            // The editor's selection is left on the object, which goes: selecting nothing
+            // instead would be a step of the undo history, which the next undo after closing
+            // would take back rather than the last edit.
             DestroyImmediate(selectionObject);
             selectionObject = null;
         }

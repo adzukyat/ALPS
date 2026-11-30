@@ -536,6 +536,42 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.AreEqual(DragAndDropVisualMode.Rejected, DragAndDrop.visualMode);
         }
 
+        [UnityTest]
+        public IEnumerator Drop_OfSeveralTargets_IsOneStepWithTheSelectionItMakes()
+        {
+            yield return OpenOn(Bare());
+            var before = new GameObject("Selected Before");
+            _sample.made.Add(before);
+            Selection.activeGameObject = before;
+            yield return null;
+            Undo.ClearAll();
+            var first = Container("First");
+            var second = Container("Second");
+
+            // The drop adds a track for each target, sets their targets and selects the last
+            // track, which makes the window's selection object the editor's selection.
+            var add = _window.rootVisualElement.Q<Button>("alps-seq-add-track").worldBound;
+            Drag(new Vector2(add.xMax + 4f, add.center.y), true, first.gameObject, second.gameObject);
+            yield return null;
+            yield return null;
+            Assert.AreEqual(3, Sequence.tracks.Count);
+            Assert.AreSame(_window.SelectionObject, Selection.activeObject, "The track added last is selected, in the Inspector too.");
+
+            Undo.PerformUndo();
+            yield return null;
+            yield return null;
+            Assert.AreEqual(1, _window.Document.Sequence.tracks.Count, "One undo takes the tracks back.");
+            Assert.AreSame(before, Selection.activeGameObject, "And the selection the drop made.");
+
+            Undo.PerformRedo();
+            yield return null;
+            yield return null;
+            Assert.AreEqual(3, _window.Document.Sequence.tracks.Count, "One redo brings the drop back.");
+            Assert.AreSame(first, _window.Document.TargetOf(_window.Document.Sequence.tracks[1]), "With its targets.");
+            Assert.AreSame(second, _window.Document.TargetOf(_window.Document.Sequence.tracks[2]));
+            Assert.AreSame(_window.SelectionObject, Selection.activeObject, "And its selection.");
+        }
+
         // --- Drawing ---
 
         [Test]

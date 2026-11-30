@@ -152,7 +152,11 @@ namespace AdzukiSoft.ALPS.Editor
                 return;
             }
 
-            if (_openStep && !join)
+            // Every edit is a step of its own unless it joins one left open: whatever else the
+            // current group holds would be taken back with it, such as the record of what it
+            // shows, which the Timeline window adds to the group current when it turns to a
+            // director, and taking that back ends its preview.
+            if (!(_openStep && join))
             {
                 Undo.IncrementCurrentGroup();
             }
@@ -302,6 +306,11 @@ namespace AdzukiSoft.ALPS.Editor
             if (_openStep)
             {
                 _openStep = false;
+            }
+            else
+            {
+                // A step of its own, as an edit is (BeginEdit).
+                Undo.IncrementCurrentGroup();
             }
 
             // Recording the director's properties does not bring an exposed reference back on

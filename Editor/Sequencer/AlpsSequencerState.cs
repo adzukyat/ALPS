@@ -83,7 +83,7 @@ namespace AdzukiSoft.ALPS.Editor
         [NonSerialized] private readonly HashSet<int> _resolveIds = new HashSet<int>();
         [NonSerialized] private readonly HashSet<int> _coverPending = new HashSet<int>();
 
-        /// <summary>Raised when the selection or the row changes, for the inspector pane.</summary>
+        /// <summary>Raised when the selection or the row changes, for the cards and the window's selection object.</summary>
         public event Action SelectionChanged;
 
         /// <summary>The ids of the selected notes. Change it through the methods below, which raise <see cref="SelectionChanged"/>.</summary>
