@@ -257,12 +257,13 @@ namespace AdzukiSoft.ALPS.Editor
         }
 
         /// <summary>
-        /// What follows every edit: the pending covers, then
-        /// <see cref="AlpsSequence.Sanitize"/> (fades fitted, groups kept round their notes), the
-        /// templates refreshed from their notes, and the selection, the row and the range kept to
-        /// what still exists.
+        /// What follows every edit: the pending covers, the groups kept as tight around their
+        /// notes as they were in <paramref name="before"/> (the sequence before the edit, when it
+        /// is known), then <see cref="AlpsSequence.Sanitize"/> (fades fitted, groups kept round
+        /// their notes), the templates refreshed from their notes, and the selection, the row and
+        /// the range kept to what still exists.
         /// </summary>
-        public void Commit(AlpsSequence sequence)
+        public void Commit(AlpsSequence sequence, AlpsSequence before = null)
         {
             if (_resolvePending)
             {
@@ -275,6 +276,11 @@ namespace AdzukiSoft.ALPS.Editor
                 var ids = new HashSet<int>(_resolveIds);
                 _resolveIds.Clear();
                 AlpsSequenceEditing.Resolve(sequence, ids);
+            }
+
+            if (before != null)
+            {
+                AlpsSequenceEditing.FollowNotes(sequence, AlpsSequenceEditing.GroupFits(before), true);
             }
 
             foreach (var id in _coverPending)
@@ -707,8 +713,8 @@ namespace AdzukiSoft.ALPS.Editor
         }
 
         /// <summary>
-        /// Ctrl+G: the selection becomes a group of one round,
-        /// as wide as the range it copies by, and never narrower than its notes.
+        /// Ctrl+G: the selection becomes a group of one round, from its first note's start to
+        /// its last note's end, which it then keeps to as the notes change.
         /// </summary>
         public AlpsNoteGroup GroupSelection(AlpsSequence sequence)
         {
@@ -718,13 +724,10 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             var notes = SelectedNotes(sequence);
-            var copyRange = RangeOf(sequence, notes);
             var low = notes.Min(note => note.start);
-            var high = notes.Max(note => note.End);
-            var start = Math.Max(AlpsSequenceEditing.MinBeat(sequence), Math.Min(copyRange.start, low));
-            var end = Math.Max(copyRange.start + copyRange.width, high);
-            var span = AlpsSequenceEditing.Rnd(end - start);
-            var group = sequence.AddGroup(AlpsSequenceEditing.Rnd(start), span, span);
+            var high = notes.Max(note => (double)note.End);
+            var span = AlpsSequenceEditing.R6(high - low);
+            var group = sequence.AddGroup(low, span, span);
             foreach (var note in notes)
             {
                 note.group = group.id;

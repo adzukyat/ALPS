@@ -35,10 +35,57 @@
     flex-shrink: 0;
 }
 
-.alps-seq__title {
-    font-size: 13px;
-    -unity-font-style: bold;
-    color: var(--alps-text-strong);
+/* The transport at the start of the toolbar: icon buttons side by side. */
+.alps-root .alps-seq__transport-button {
+    width: 26px;
+    padding: 0;
+    margin-right: 2px;
+    align-items: center;
+    justify-content: center;
+}
+
+.alps-root .alps-seq__transport-button:last-child {
+    margin-right: 0;
+}
+
+.alps-seq__transport-icon {
+    width: 14px;
+    height: 14px;
+    --alps-icon-color: #d2d2d2;
+}
+
+.alps-root .alps-seq__button--on .alps-seq__transport-icon {
+    --alps-icon-color: #ffffff;
+}
+
+/* The tools: an icon before each name. */
+.alps-root .alps-seq__tool {
+    flex-direction: row;
+    align-items: center;
+    padding-left: 7px;
+}
+
+.alps-seq__tool-icon {
+    width: 13px;
+    height: 13px;
+    margin-right: 4px;
+    flex-shrink: 0;
+    --alps-icon-color: #c4c4c4;
+}
+
+.alps-root .alps-seq__tool-name {
+    margin: 0;
+    padding: 0;
+    -unity-text-align: middle-left;
+}
+
+.alps-root .alps-seg__item--selected > .alps-seq__tool-icon {
+    --alps-icon-color: #ffffff;
+}
+
+.alps-root .alps-seq__zoom {
+    width: 120px;
+    margin: 0;
 }
 
 .alps-seq__label {
@@ -90,15 +137,6 @@
 
 .alps-root .alps-seq__button--on:hover {
     background-color: var(--alps-accent);
-}
-
-.alps-root .alps-seq__button--small {
-    padding: 1px 0 1px 0;
-    width: 22px;
-}
-
-.alps-root .alps-seq__play {
-    min-width: 52px;
 }
 
 .alps-root .alps-seq__bpm {
@@ -288,6 +326,10 @@
     opacity: 0.45;
 }
 
+.alps-seq__hrow--drop {
+    background-color: #2f3d4d;
+}
+
 .alps-seq__grip {
     width: 10px;
     height: 18px;
@@ -363,6 +405,14 @@
     border-width: 1px;
     border-color: #3a79bb;
     background-color: rgba(58, 121, 187, 0.18);
+}
+
+.alps-seq__snap-guide {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background-color: #f2c94c;
 }
 
 .alps-seq__dropline {

@@ -203,7 +203,7 @@ namespace AdzukiSoft.ALPS.Tests
         // --- Groups ---
 
         [Test]
-        public void GroupSelection_TakesTheRangeItCopiesBy()
+        public void GroupSelection_ReachesFromTheFirstNoteToTheLast()
         {
             var a = Note(AlpsEffectKind.Move, 0.25f, 1f);
             var b = Note(AlpsEffectKind.Move, 1.25f, 1f);
@@ -216,8 +216,9 @@ namespace AdzukiSoft.ALPS.Tests
             _state.Select(new[] { a.id, b.id });
             var group = _state.GroupSelection(_sequence);
             Assert.IsNotNull(group);
-            Assert.AreEqual(0f, group.start, Tolerance);
-            Assert.AreEqual(2.25f, group.span, Tolerance, "From beat 0, the copy range's start, to the end of the notes, past its two beats.");
+            Assert.AreEqual(0.25f, group.start, Tolerance, "From the first note's start, with nothing before it.");
+            Assert.AreEqual(2f, group.span, Tolerance, "To the last note's end, with nothing after it.");
+            Assert.AreEqual(2f, group.length, Tolerance, "Played once.");
             Assert.AreEqual(a.group, group.id);
             Assert.AreEqual(b.group, group.id);
             Assert.AreSame(group, _state.SelectedGroup(_sequence));
@@ -226,6 +227,49 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.IsTrue(_state.UngroupSelection(_sequence));
             Assert.IsEmpty(_sequence.groups);
             Assert.AreEqual(0, a.group);
+        }
+
+        [Test]
+        public void GroupSelection_LeavesOutTheSweptRange()
+        {
+            var a = Note(AlpsEffectKind.Move, 1.5f, 0.5f);
+            var b = Note(AlpsEffectKind.Move, 2.5f, 0.25f);
+            _state.Select(new[] { a.id, b.id });
+            _state.SetRange(0f, 4f);
+            var group = _state.GroupSelection(_sequence);
+            Assert.AreEqual(1.5f, group.start, Tolerance);
+            Assert.AreEqual(1.25f, group.span, Tolerance);
+        }
+
+        [Test]
+        public void Commit_KeepsATightGroupOnItsNotes()
+        {
+            var a = Note(AlpsEffectKind.Move, 1f, 1f);
+            var b = Note(AlpsEffectKind.Move, 2f, 1f);
+            _state.Select(new[] { a.id, b.id });
+            var group = _state.GroupSelection(_sequence);
+            AlpsSequenceEditing.SetGroupTimes(_sequence, group, 2);
+            _state.Commit(_sequence);
+
+            var before = new AlpsSequence(_sequence);
+            b.length = 0.5f;
+            _state.Commit(_sequence, before);
+            Assert.AreEqual(1f, group.start, Tolerance);
+            Assert.AreEqual(1.5f, group.span, Tolerance, "Shortening the last note shortens the group.");
+            Assert.AreEqual(3f, group.length, Tolerance, "Which still plays twice.");
+
+            before = new AlpsSequence(_sequence);
+            a.start = 0.5f;
+            a.length = 1.5f;
+            _state.Commit(_sequence, before);
+            Assert.AreEqual(0.5f, group.start, Tolerance, "Its start follows the first note.");
+            Assert.AreEqual(2f, group.span, Tolerance);
+
+            before = new AlpsSequence(_sequence);
+            _sequence.RemoveNote(b.id);
+            _state.Commit(_sequence, before);
+            Assert.AreEqual(1.5f, group.span, Tolerance, "And its end the note that is last now.");
+            Assert.IsTrue(_sequence.IsSanitized(), "What the group keeps to is what Sanitize keeps.");
         }
 
         [Test]

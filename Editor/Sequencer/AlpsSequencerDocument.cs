@@ -129,6 +129,8 @@ namespace AdzukiSoft.ALPS.Editor
 
         /// <summary>Whether the last edit left its undo step open for the next to join (colours picked one after another).</summary>
         public bool StepOpen => _openStep;
+        /// <summary>The sequence as it was when the edit under way began, or null without one.</summary>
+        public AlpsSequence EditStart => _before;
 
         /// <summary>
         /// Keeps the sequence as it is now, to register as the undo step should the edit change it.
@@ -286,8 +288,10 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>
         /// Points a track of the sequence at <paramref name="target"/>: an edit of the director
         /// (the exposed reference) and of the clip asset (a new exposed name), one undo step.
+        /// With <paramref name="closeStep"/> off the step stays open for the next target set, so
+        /// the targets of several tracks made at once are one step.
         /// </summary>
-        public bool SetTarget(AlpsSequenceTrack sequenceTrack, AlpsTarget target)
+        public bool SetTarget(AlpsSequenceTrack sequenceTrack, AlpsTarget target, bool closeStep = true)
         {
             if (director == null || asset == null || sequenceTrack == null || !CanEdit || !CanTarget(target))
             {
@@ -309,7 +313,15 @@ namespace AdzukiSoft.ALPS.Editor
             EditorUtility.SetDirty(director);
             EditorUtility.SetDirty(asset);
             Undo.SetCurrentGroupName(undoName);
-            Undo.IncrementCurrentGroup();
+            if (closeStep)
+            {
+                Undo.IncrementCurrentGroup();
+            }
+            else
+            {
+                _openStep = true;
+            }
+
             NotifyPreview(true);
             Changed?.Invoke();
             return true;

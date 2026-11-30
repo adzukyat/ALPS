@@ -763,6 +763,30 @@ namespace AdzukiSoft.ALPS.Editor
             WithView(args, (window, view) => window.TogglePlay());
         }
 
+        [Shortcut("ALPS/Timeline/Go to Start", typeof(AlpsSequencerWindow), KeyCode.Comma, ShortcutModifiers.Shift)]
+        private static void GoToStartShortcut(ShortcutArguments args)
+        {
+            WithView(args, (window, view) => view.GoToStart());
+        }
+
+        [Shortcut("ALPS/Timeline/Previous Frame", typeof(AlpsSequencerWindow), KeyCode.Comma)]
+        private static void PreviousFrameShortcut(ShortcutArguments args)
+        {
+            WithView(args, (window, view) => view.StepFrame(-1));
+        }
+
+        [Shortcut("ALPS/Timeline/Next Frame", typeof(AlpsSequencerWindow), KeyCode.Period)]
+        private static void NextFrameShortcut(ShortcutArguments args)
+        {
+            WithView(args, (window, view) => view.StepFrame(1));
+        }
+
+        [Shortcut("ALPS/Timeline/Go to End", typeof(AlpsSequencerWindow), KeyCode.Period, ShortcutModifiers.Shift)]
+        private static void GoToEndShortcut(ShortcutArguments args)
+        {
+            WithView(args, (window, view) => view.GoToEnd());
+        }
+
         [Shortcut("ALPS/Timeline/Select Tool", typeof(AlpsSequencerWindow), KeyCode.V)]
         private static void SelectToolShortcut(ShortcutArguments args)
         {

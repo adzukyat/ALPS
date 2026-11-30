@@ -85,6 +85,53 @@ namespace AdzukiSoft.ALPS.Tests
             Wait(20);
             Do(() => Save("04-group"));
 
+            Vector2 repeatHandle = default;
+            Do(() =>
+            {
+                // The pointer on the repeat handle of the high tilt on the solo track: the
+                // handle's cursor, which the panel does not draw, is laid over the picture.
+                var sequence = _sample.Sequence;
+                var solo = sequence.tracks[3];
+                var note = sequence.notes.First(n => n.track == solo.id && n.kind == AlpsEffectKind.Move);
+                _window.State.Select(new[] { note.id });
+                _window.View.ZoomTo(60f, null);
+                _window.View.ScrollTo(14f, 0f);
+                _window.View.Refresh();
+                var lanes = _window.rootVisualElement.Q("alps-seq-lanes").worldBound;
+                var header = _window.rootVisualElement.Q("alps-seq-lane-" + solo.id + "-" + AlpsEffectKind.Move).worldBound;
+                repeatHandle = new Vector2(lanes.x + _window.View.BeatToX(note.End) - 4f, header.y + 7f);
+                Pointer(EventType.MouseMove, repeatHandle);
+            });
+            Wait(10);
+            Do(() =>
+            {
+                Report("the repeat handle shows the repeat cursor", _window.View.LaneCursor == AlpsSequencerView.RepeatCursorKey);
+                Save("08-repeat-cursor", repeatHandle);
+            });
+
+            Do(() =>
+            {
+                // The same note dragged by its body until its start meets the start of the
+                // brightness on the stage track: it snaps there, and the guide shows.
+                var sequence = _sample.Sequence;
+                var solo = sequence.tracks[3];
+                var lanes = _window.rootVisualElement.Q("alps-seq-lanes").worldBound;
+                var header = _window.rootVisualElement.Q("alps-seq-lane-" + solo.id + "-" + AlpsEffectKind.Move).worldBound;
+                _window.View.ScrollTo(8f, 0f);
+                var grab = new Vector2(lanes.x + _window.View.BeatToX(18.0), header.center.y + 4f);
+                Pointer(EventType.MouseDown, grab);
+                Pointer(EventType.MouseDrag, grab + new Vector2(-2f * 60f, 0f));
+                Pointer(EventType.MouseDrag, grab + new Vector2(-4.04f * 60f, 0f));
+            });
+            Wait(10);
+            Do(() =>
+            {
+                Report("the drag snapped to another note", _window.View.SnapGuideBeat.HasValue && Math.Abs(_window.View.SnapGuideBeat.Value - 12.0) < 1e-4);
+                Save("09-snap");
+                var lanes = _window.rootVisualElement.Q("alps-seq-lanes").worldBound;
+                Pointer(EventType.MouseUp, new Vector2(lanes.x + _window.View.BeatToX(12.0), lanes.y + 10f));
+            });
+
             Do(() =>
             {
                 // Three thousand short notes on one lane, zoomed all the way out: a row stays
@@ -174,8 +221,22 @@ namespace AdzukiSoft.ALPS.Tests
 
         private static void Pointer(EventType type, Vector2 position)
         {
-            var system = new Event { type = type, mousePosition = position };
-            using (var evt = PointerMoveEvent.GetPooled(system))
+            var system = new Event { type = type, mousePosition = position, button = 0, clickCount = 1 };
+            EventBase evt;
+            switch (type)
+            {
+                case EventType.MouseDown:
+                    evt = PointerDownEvent.GetPooled(system);
+                    break;
+                case EventType.MouseUp:
+                    evt = PointerUpEvent.GetPooled(system);
+                    break;
+                default:
+                    evt = PointerMoveEvent.GetPooled(system);
+                    break;
+            }
+
+            using (evt)
             {
                 _window.rootVisualElement.panel.visualTree.SendEvent(evt);
             }
@@ -216,7 +277,7 @@ namespace AdzukiSoft.ALPS.Tests
         /// Saves what the window draws: its panel paints once more into a texture of its own
         /// (the panel's internal Repaint), so nothing on screen is read.
         /// </summary>
-        private static void Save(string name)
+        private static void Save(string name, Vector2? repeatCursor = null)
         {
             const BindingFlags Flags = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
             var panel = _window.rootVisualElement.panel;
@@ -263,6 +324,11 @@ namespace AdzukiSoft.ALPS.Tests
                 pixels[i] = new Color32(Decode(c.r), Decode(c.g), Decode(c.b), 255);
             }
 
+            if (repeatCursor.HasValue)
+            {
+                DrawCursor(pixels, width, height, repeatCursor.Value * scale);
+            }
+
             texture.SetPixels32(pixels);
             texture.Apply();
             var first = pixels[0];
@@ -277,6 +343,32 @@ namespace AdzukiSoft.ALPS.Tests
             File.WriteAllBytes(path, texture.EncodeToPNG());
             UnityEngine.Object.DestroyImmediate(texture);
             Debug.Log("[AlpsSequencerCapture] wrote " + path);
+        }
+
+        /// <summary>Lays the repeat cursor over a picture read back bottom row first, its hotspot at <paramref name="at"/> pixels from the top left.</summary>
+        private static void DrawCursor(Color32[] pixels, int width, int height, Vector2 at)
+        {
+            var cursor = AlpsSequencerIcons.RepeatTexture;
+            var hotspot = AlpsSequencerIcons.RepeatCursor.hotspot;
+            var size = AlpsSequencerIcons.CursorSize;
+            for (var y = 0; y < size; y++)
+            {
+                for (var x = 0; x < size; x++)
+                {
+                    // The cursor's rows run from its bottom as well.
+                    var c = cursor.GetPixel(x, y);
+                    var px = Mathf.RoundToInt(at.x - hotspot.x) + x;
+                    var fromTop = Mathf.RoundToInt(at.y - hotspot.y) + (size - 1 - y);
+                    var py = height - 1 - fromTop;
+                    if (c.a <= 0f || px < 0 || px >= width || py < 0 || py >= height)
+                    {
+                        continue;
+                    }
+
+                    var under = (Color)pixels[py * width + px];
+                    pixels[py * width + px] = Color.Lerp(under, new Color(c.r, c.g, c.b, 1f), c.a);
+                }
+            }
         }
 
         private static byte Decode(byte value)

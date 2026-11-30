@@ -36,9 +36,6 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>A box narrower than this is drawn as one plain quad, so a row zoomed far out stays within what an element can draw.</summary>
         private const float DetailWidth = 6f;
 
-        /// <summary>A box narrower than this has square corners.</summary>
-        private const float RoundWidth = 16f;
-
         /// <summary>A handle of a note as drawn: what it sets and where it sits, in pixels from the note's left edge.</summary>
         internal struct PlacedHandle
         {
@@ -361,14 +358,14 @@ namespace AdzukiSoft.ALPS.Editor
                     continue;
                 }
 
-                canvas.Round(rect, 4f, fill);
+                canvas.Quad(rect, fill);
                 if (copy)
                 {
                     canvas.Dashed(new Rect(rect.x + 1f, rect.y + 1f, rect.width - 2f, rect.height - 2f), 2f, border, 4f, 3f);
                 }
                 else
                 {
-                    canvas.StrokeRound(new Rect(rect.x + 1f, rect.y + 1f, rect.width - 2f, rect.height - 2f), 3f, 2f, border);
+                    canvas.Frame(rect, 2f, border);
                 }
 
                 canvas.Quad(new Rect(rect.x + 2f, rect.y + 2f, Mathf.Max(0f, rect.width - 4f), 9f), strip);
@@ -400,7 +397,7 @@ namespace AdzukiSoft.ALPS.Editor
                 DrawBox(canvas, box, kindColor, alpha, selected, copy);
                 if (box.width >= DetailWidth)
                 {
-                    DrawHit(canvas, Inner(box), note, 0f, 0f, note.length, order);
+                    DrawHit(canvas, BodyOf(box), note, 0f, 0f, note.length, order);
                 }
             }
             else
@@ -422,7 +419,7 @@ namespace AdzukiSoft.ALPS.Editor
                     DrawBox(canvas, rect, kindColor, hitAlpha, selected, copy);
                     if (rect.width >= DetailWidth)
                     {
-                        DrawHit(canvas, Inner(rect), note, FirstAt(note, index), from, to, order + index, hitAlpha);
+                        DrawHit(canvas, BodyOf(rect), note, FirstAt(note, index), from, to, order + index, hitAlpha);
                     }
                 }
             }
@@ -439,9 +436,10 @@ namespace AdzukiSoft.ALPS.Editor
             return note.FirstHit + index * note.repeat;
         }
 
-        private static Rect Inner(Rect box)
+        /// <summary>The body of a note's box: right of the strip of its kind's colour and as tall as it.</summary>
+        internal static Rect BodyOf(Rect box)
         {
-            return box.width < 4f ? box : new Rect(box.x + 3f, box.y + 1f, box.width - 4f, box.height - 2f);
+            return box.width < 4f ? box : new Rect(box.x + 3f, box.y, box.width - 4f, box.height);
         }
 
         private static void DrawBox(Canvas canvas, Rect rect, Color kindColor, float alpha, bool selected, bool copy)
@@ -453,19 +451,11 @@ namespace AdzukiSoft.ALPS.Editor
                 return;
             }
 
-            // Round corners cost vertices, so only notes wide enough for them to show get them.
-            if (rect.width >= RoundWidth)
-            {
-                canvas.Round(rect, 3f, WithAlpha(NoteBorder, alpha));
-                canvas.RoundLeft(new Rect(rect.x, rect.y, 3f, rect.height), 3f, WithAlpha(kindColor, alpha));
-            }
-            else
-            {
-                canvas.Quad(rect, WithAlpha(NoteBorder, alpha));
-                canvas.Quad(new Rect(rect.x, rect.y, 3f, rect.height), WithAlpha(kindColor, alpha));
-            }
-
-            canvas.Quad(new Rect(rect.x + 3f, rect.y + 1f, rect.width - 4f, rect.height - 2f), WithAlpha(NoteBody, alpha));
+            // Square like a clip, the body as tall as the strip of its kind's colour at its left
+            // edge, and the last pixel column dark, so notes that meet stay apart.
+            canvas.Quad(rect, WithAlpha(NoteBorder, alpha));
+            canvas.Quad(new Rect(rect.x, rect.y, 3f, rect.height), WithAlpha(kindColor, alpha));
+            canvas.Quad(BodyOf(rect), WithAlpha(NoteBody, alpha));
             if (!selected)
             {
                 return;
@@ -592,7 +582,7 @@ namespace AdzukiSoft.ALPS.Editor
                     continue;
                 }
 
-                canvas.Round(rect, 3f, BlockBorder);
+                canvas.Quad(rect, BlockBorder);
                 canvas.Quad(new Rect(rect.x + 1f, rect.y + 1f, rect.width - 2f, rect.height - 2f), BlockBody);
                 foreach (var item in block.items)
                 {
@@ -762,47 +752,6 @@ namespace AdzukiSoft.ALPS.Editor
                 }
             }
 
-            public void Round(Rect r, float radius, Color color)
-            {
-                if (r.width <= 0f || r.height <= 0f || color.a <= 0f)
-                {
-                    return;
-                }
-
-                var p = _p;
-                p.fillColor = color;
-                RoundPath(p, Shift(r), radius, radius);
-                p.Fill();
-            }
-
-            /// <summary>A rect with its left corners rounded, the coloured left edge of a note.</summary>
-            public void RoundLeft(Rect r, float radius, Color color)
-            {
-                if (r.width <= 0f || r.height <= 0f || color.a <= 0f)
-                {
-                    return;
-                }
-
-                var p = _p;
-                p.fillColor = color;
-                RoundPath(p, Shift(r), radius, 0f);
-                p.Fill();
-            }
-
-            public void StrokeRound(Rect r, float radius, float lineWidth, Color color)
-            {
-                if (r.width <= 0f || r.height <= 0f)
-                {
-                    return;
-                }
-
-                var p = _p;
-                p.strokeColor = color;
-                p.lineWidth = lineWidth;
-                RoundPath(p, Shift(r), radius, radius);
-                p.Stroke();
-            }
-
             public void Diamond(Vector2 center, float radius, Color color)
             {
                 var p = _p;
@@ -877,11 +826,6 @@ namespace AdzukiSoft.ALPS.Editor
                 p.Fill();
             }
 
-            private Rect Shift(Rect r)
-            {
-                return new Rect(r.x - _left, r.y, r.width, r.height);
-            }
-
             private static List<Vector2> ClipX(List<Vector2> points, float edge, bool keepAbove)
             {
                 var result = new List<Vector2>();
@@ -904,39 +848,6 @@ namespace AdzukiSoft.ALPS.Editor
                 }
 
                 return result;
-            }
-
-            private static void RoundPath(Painter2D p, Rect r, float left, float right)
-            {
-                left = Mathf.Min(left, r.width / 2f, r.height / 2f);
-                right = Mathf.Min(right, r.width / 2f, r.height / 2f);
-                p.BeginPath();
-                p.MoveTo(new Vector2(r.xMin + left, r.yMin));
-                p.LineTo(new Vector2(r.xMax - right, r.yMin));
-                if (right > 0f)
-                {
-                    p.ArcTo(new Vector2(r.xMax, r.yMin), new Vector2(r.xMax, r.yMin + right), right);
-                }
-
-                p.LineTo(new Vector2(r.xMax, r.yMax - right));
-                if (right > 0f)
-                {
-                    p.ArcTo(new Vector2(r.xMax, r.yMax), new Vector2(r.xMax - right, r.yMax), right);
-                }
-
-                p.LineTo(new Vector2(r.xMin + left, r.yMax));
-                if (left > 0f)
-                {
-                    p.ArcTo(new Vector2(r.xMin, r.yMax), new Vector2(r.xMin, r.yMax - left), left);
-                }
-
-                p.LineTo(new Vector2(r.xMin, r.yMin + left));
-                if (left > 0f)
-                {
-                    p.ArcTo(new Vector2(r.xMin, r.yMin), new Vector2(r.xMin + left, r.yMin), left);
-                }
-
-                p.ClosePath();
             }
         }
     }

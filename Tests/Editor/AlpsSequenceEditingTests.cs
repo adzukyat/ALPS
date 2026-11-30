@@ -496,6 +496,64 @@ namespace AdzukiSoft.ALPS.Tests
         }
 
         [Test]
+        public void FollowNotes_KeepsATightGroupOnItsNotesAndKeepsItsRounds()
+        {
+            var sequence = Grouped(out var track, out var group);
+            var fits = AlpsSequenceEditing.GroupFits(sequence);
+            Assert.IsTrue(fits[group.id].startOnNotes && fits[group.id].endOnNotes, "A round from the first note's start to the last one's end is tight.");
+
+            var last = sequence.MembersOf(group.id)[1];
+            last.length = 0.5f;
+            AlpsSequenceEditing.FollowNotes(sequence, fits, true);
+            Assert.AreEqual(0f, group.start, Tolerance);
+            Assert.AreEqual(1.5f, group.span, Tolerance, "The round shrinks with its last note.");
+            Assert.AreEqual(6f, group.length, Tolerance, "It still plays four times.");
+
+            fits = AlpsSequenceEditing.GroupFits(sequence);
+            var first = sequence.MembersOf(group.id)[0];
+            first.start = 0.25f;
+            first.length = 0.75f;
+            last.length = 2f;
+            AlpsSequenceEditing.FollowNotes(sequence, fits, true);
+            Assert.AreEqual(0.25f, group.start, Tolerance, "The start follows the first note.");
+            Assert.AreEqual(2.75f, group.span, Tolerance, "The end grows with the last note.");
+            Assert.AreEqual(11f, group.length, Tolerance);
+        }
+
+        [Test]
+        public void FollowNotes_LeavesARestAtTheEndAndAGroupThatDoesNotRepeat()
+        {
+            var sequence = Sequence(out var track);
+            var group = sequence.AddGroup(0f, 4f, 4f);
+            Note(sequence, track, AlpsEffectKind.Move, 0f, 1f).group = group.id;
+            var last = Note(sequence, track, AlpsEffectKind.Move, 1f, 1f);
+            last.group = group.id;
+
+            var fits = AlpsSequenceEditing.GroupFits(sequence);
+            Assert.IsFalse(fits[group.id].endOnNotes, "An end pulled away from the notes is a rest.");
+            last.length = 0.5f;
+            AlpsSequenceEditing.FollowNotes(sequence, fits, true);
+            Assert.AreEqual(4f, group.span, Tolerance, "The rest stays.");
+            Assert.AreEqual(4f, group.length, Tolerance, "A group that does not repeat still does not.");
+
+            last.length = 4f;
+            AlpsSequenceEditing.FollowNotes(sequence, fits, true);
+            Assert.AreEqual(5f, group.span, Tolerance, "A note past the rest still takes the round with it.");
+            Assert.AreEqual(5f, group.length, Tolerance);
+        }
+
+        [Test]
+        public void FollowNotes_LeavesAGroupTheEditSetItself()
+        {
+            var sequence = Grouped(out var track, out var group);
+            var fits = AlpsSequenceEditing.GroupFits(sequence);
+            AlpsSequenceEditing.SetGroupSpan(sequence, group, 3);
+            AlpsSequenceEditing.FollowNotes(sequence, fits, true);
+            Assert.AreEqual(3f, group.span, Tolerance, "A round set by hand is kept.");
+            Assert.AreEqual(12f, group.length, Tolerance);
+        }
+
+        [Test]
         public void CoverGroup_LetsTheCopiesCoverWhatTheyRunOver()
         {
             var sequence = Grouped(out var track, out var group);

@@ -47,6 +47,21 @@ namespace AdzukiSoft.ALPS.Editor
         public bool Repeats => length > span + 1e-6f;
     }
 
+    /// <summary>
+    /// A group's round as it stood against its notes before an edit, which
+    /// <see cref="AlpsSequenceEditing.FollowNotes(AlpsSequence,System.Collections.Generic.Dictionary{int,AlpsGroupFit},bool)"/>
+    /// keeps: whether it started on its first note's start and ended on its last note's end,
+    /// and its round and length then.
+    /// </summary>
+    public struct AlpsGroupFit
+    {
+        public float start;
+        public float span;
+        public float length;
+        public bool startOnNotes;
+        public bool endOnNotes;
+    }
+
     /// <summary>A hit a note shows, in beats from the note's start, and its number (0 is the first in the note, -1 one carried over from before it).</summary>
     public struct AlpsNoteHit
     {
@@ -725,6 +740,117 @@ namespace AdzukiSoft.ALPS.Editor
         }
 
         // --- Groups ---
+
+        /// <summary>How near a group's edge has to lie to its notes' extent, in beats, to count as on it.</summary>
+        private const double GroupEdgeEpsilon = 1e-4;
+
+        /// <summary>
+        /// Every group's round against its notes' extent, as it is before an edit: whether it
+        /// starts on its first note's start and ends on its last note's end, which
+        /// <see cref="FollowNotes(AlpsSequence,Dictionary{int,AlpsGroupFit},bool)"/> keeps after it.
+        /// </summary>
+        public static Dictionary<int, AlpsGroupFit> GroupFits(AlpsSequence sequence)
+        {
+            var fits = new Dictionary<int, AlpsGroupFit>();
+            if (sequence == null || sequence.groups == null || sequence.groups.Count == 0)
+            {
+                return fits;
+            }
+
+            NoteExtents(sequence, out var low, out var high);
+            foreach (var group in sequence.groups)
+            {
+                if (group != null && low.TryGetValue(group.id, out var l))
+                {
+                    fits[group.id] = FitOf(group, l, high[group.id]);
+                }
+            }
+
+            return fits;
+        }
+
+        /// <summary>A group's round against its notes' extent from <paramref name="low"/> to <paramref name="high"/>.</summary>
+        public static AlpsGroupFit FitOf(AlpsNoteGroup group, double low, double high)
+        {
+            return new AlpsGroupFit
+            {
+                start = group.start,
+                span = group.span,
+                length = group.length,
+                startOnNotes = Math.Abs(group.start - low) < GroupEdgeEpsilon,
+                endOnNotes = Math.Abs(group.start + (double)group.span - high) < GroupEdgeEpsilon,
+            };
+        }
+
+        /// <summary>
+        /// Keeps the groups as tight around their notes as they were before an edit
+        /// (<paramref name="fits"/>, from <see cref="GroupFits"/>): an edge that lay on the notes'
+        /// extent follows it, growing or shrinking with it, and an edge set apart from the notes
+        /// (a rest at the end of the round) stays where it is. A group keeps how many times it
+        /// plays. With <paramref name="keepEdited"/> a group whose round or length the edit set
+        /// itself is left as the edit left it.
+        /// </summary>
+        public static void FollowNotes(AlpsSequence sequence, Dictionary<int, AlpsGroupFit> fits, bool keepEdited)
+        {
+            if (sequence == null || fits == null || fits.Count == 0 || sequence.groups == null)
+            {
+                return;
+            }
+
+            NoteExtents(sequence, out var low, out var high);
+            foreach (var group in sequence.groups)
+            {
+                if (group == null || !fits.TryGetValue(group.id, out var fit) || !low.TryGetValue(group.id, out var l))
+                {
+                    continue;
+                }
+
+                if (keepEdited && (group.span != fit.span || group.length != fit.length))
+                {
+                    continue;
+                }
+
+                FollowNotes(group, fit, l, high[group.id]);
+            }
+        }
+
+        /// <summary>
+        /// <see cref="FollowNotes(AlpsSequence,Dictionary{int,AlpsGroupFit},bool)"/> on one group
+        /// whose notes now reach from <paramref name="low"/> to <paramref name="high"/>.
+        /// </summary>
+        public static void FollowNotes(AlpsNoteGroup group, AlpsGroupFit fit, double low, double high)
+        {
+            if (group == null || double.IsInfinity(low) || double.IsInfinity(high))
+            {
+                return;
+            }
+
+            var from = fit.startOnNotes ? low : Math.Min(group.start, low);
+            var to = fit.endOnNotes ? high : Math.Max(group.start + (double)group.span, high);
+            var rounds = fit.span > AlpsNote.Epsilon ? Math.Max(1.0, fit.length / (double)fit.span) : 1.0;
+            var span = R6(to - from);
+            group.start = (float)from;
+            group.span = span;
+            group.length = rounds <= 1.0 + 1e-6 ? span : R6(Math.Max(span, rounds * span));
+        }
+
+        /// <summary>The earliest start and the latest end of each group's notes, by group id.</summary>
+        private static void NoteExtents(AlpsSequence sequence, out Dictionary<int, double> low, out Dictionary<int, double> high)
+        {
+            low = new Dictionary<int, double>();
+            high = new Dictionary<int, double>();
+            foreach (var note in sequence.notes)
+            {
+                if (note == null || note.group == 0)
+                {
+                    continue;
+                }
+
+                double end = note.End;
+                low[note.group] = low.TryGetValue(note.group, out var l) ? Math.Min(l, note.start) : note.start;
+                high[note.group] = high.TryGetValue(note.group, out var h) ? Math.Max(h, end) : end;
+            }
+        }
 
         /// <summary>The group around its notes, or null when it has none.</summary>
         public static AlpsGroupSpan GroupOf(AlpsSequence sequence, AlpsNoteGroup group)

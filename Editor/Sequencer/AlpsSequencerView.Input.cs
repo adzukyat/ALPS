@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
 using Cursor = UnityEngine.UIElements.Cursor;
@@ -67,7 +68,34 @@ namespace AdzukiSoft.ALPS.Editor
 
             /// <summary>The notes the drag changes, taken when it starts: nothing joins or leaves the sequence while it goes on, so a move need not look for them.</summary>
             public List<AlpsNote> notes;
+
+            /// <summary>The groups of the notes dragged, as tight around their notes as they were when the drag began, which they keep while it goes on.</summary>
+            public Dictionary<int, AlpsGroupFit> groupFits;
+            public Dictionary<int, List<AlpsNote>> groupMembers;
+
+            /// <summary>The note edges in view an edge dragged snaps to, worked out when first needed and again after the view moved.</summary>
+            public double[] snapBeats;
+            public Vector4 snapView;
+
+            /// <summary>The beat the last move snapped to a note or the playhead at, where the guide line stands.</summary>
+            public double? guide;
         }
+
+        /// <summary>A pan of the lanes with the middle mouse button.</summary>
+        private sealed class Pan
+        {
+            public int pointerId;
+            public VisualElement element;
+            public Vector2 start;
+            public float beat;
+            public float y;
+        }
+
+        /// <summary>How near, in pixels, an edge dragged has to come to another note's edge or the playhead to snap to it.</summary>
+        internal const float SnapPixels = 8f;
+
+        /// <summary>The key of the repeat cursor, which is a texture rather than one of the editor's cursors.</summary>
+        internal const int RepeatCursorKey = -1;
 
         private sealed class RowDrag
         {
@@ -81,23 +109,29 @@ namespace AdzukiSoft.ALPS.Editor
 
         private Drag _drag;
         private RowDrag _rowDrag;
+        private Pan _pan;
         private int _hoverNote;
         private int _hoverGroup;
         private int _hoverTrack;
         private bool _dropActive;
+        private int _dropTrack;
         private double _lastDownTime = -10.0;
         private Vector2 _lastDownPosition;
         private bool _lastDownOnLane;
         private double? _pointerBeat;
         private int? _pointerTrack;
-        private MouseCursor _cursor = MouseCursor.Arrow;
+        private int _cursor = (int)MouseCursor.Arrow;
 
         private void RegisterInput()
         {
             _laneViewport.RegisterCallback<PointerDownEvent>(OnLanePointerDown);
             _laneViewport.RegisterCallback<PointerMoveEvent>(OnLanePointerMove);
             _laneViewport.RegisterCallback<PointerUpEvent>(OnLanePointerUp);
-            _laneViewport.RegisterCallback<PointerCaptureOutEvent>(_ => CancelDrag());
+            _laneViewport.RegisterCallback<PointerCaptureOutEvent>(_ =>
+            {
+                EndPan();
+                CancelDrag();
+            });
             _laneViewport.RegisterCallback<PointerLeaveEvent>(_ =>
             {
                 if (_drag == null)
@@ -113,14 +147,18 @@ namespace AdzukiSoft.ALPS.Editor
             _ruler.RegisterCallback<PointerDownEvent>(OnRulerPointerDown);
             _ruler.RegisterCallback<PointerMoveEvent>(OnRulerPointerMove);
             _ruler.RegisterCallback<PointerUpEvent>(OnRulerPointerUp);
+            _ruler.RegisterCallback<PointerCaptureOutEvent>(_ => EndPan());
+            _ruler.RegisterCallback<WheelEvent>(OnWheel);
 
             _headerViewport.RegisterCallback<PointerMoveEvent>(OnHeaderPointerMove);
             _headerViewport.RegisterCallback<PointerUpEvent>(OnHeaderPointerUp);
 
-            _laneViewport.RegisterCallback<DragUpdatedEvent>(OnDragUpdated);
-            _laneViewport.RegisterCallback<DragPerformEvent>(OnDragPerform);
-            _laneViewport.RegisterCallback<DragLeaveEvent>(_ => SetDropActive(false));
-            _laneViewport.RegisterCallback<DragExitedEvent>(_ => SetDropActive(false));
+            // Targets dragged from the Hierarchy: over the tracks' rows and the space below them,
+            // in the header column and on the lanes alike.
+            RegisterCallback<DragUpdatedEvent>(OnDragUpdated);
+            RegisterCallback<DragPerformEvent>(OnDragPerform);
+            RegisterCallback<DragLeaveEvent>(_ => SetDrop(DropAction.None, 0));
+            RegisterCallback<DragExitedEvent>(_ => SetDrop(DropAction.None, 0));
 
             RegisterCallback<ValidateCommandEvent>(OnValidateCommand);
             RegisterCallback<ExecuteCommandEvent>(OnExecuteCommand);
@@ -147,7 +185,7 @@ namespace AdzukiSoft.ALPS.Editor
                 var did = edit(sequence);
                 if (did)
                 {
-                    State.Commit(sequence);
+                    State.Commit(sequence, document.EditStart);
                 }
 
                 return did;
@@ -209,6 +247,7 @@ namespace AdzukiSoft.ALPS.Editor
                 }
 
                 _marquee.style.display = DisplayStyle.None;
+                ShowSnapGuide(null);
             }
 
             AlpsSequencerInspector.AbortDragsOf(_host);
@@ -228,7 +267,7 @@ namespace AdzukiSoft.ALPS.Editor
 
             if (changed)
             {
-                State.Commit(document.Sequence);
+                State.Commit(document.Sequence, document.EditStart);
             }
 
             document.EndEdit(changed);
@@ -554,28 +593,53 @@ namespace AdzukiSoft.ALPS.Editor
             var note = hit.type == HitType.Note ? hit.note.id : 0;
             var group = hit.type == HitType.Group ? hit.group.group.id : 0;
             SetHover(note, group, note != 0 || group != 0 ? hit.row.track : 0);
-            var cursor = MouseCursor.Arrow;
-            if (hit.type == HitType.Note || hit.type == HitType.Block)
-            {
-                cursor = hit.role == "body" ? MouseCursor.Pan : MouseCursor.ResizeHorizontal;
-            }
-            else if (hit.type == HitType.Group)
-            {
-                cursor = hit.role == "body" ? MouseCursor.Pan : MouseCursor.ResizeHorizontal;
-            }
-            else if (hit.type == HitType.Copy)
-            {
-                cursor = MouseCursor.Pan;
-            }
-            else if (hit.type == HitType.Empty && hit.row != null && hit.row.type == RowType.Lane && State.Tool == AlpsSequencerTool.Note)
-            {
-                cursor = MouseCursor.ArrowPlus;
-            }
-
-            SetCursor(cursor);
+            SetCursor(CursorOf(hit, State.Tool));
         }
 
+        /// <summary>
+        /// The cursor over <paramref name="hit"/>: the hand over what moves, a resize arrow over
+        /// edges and the handles that drag a length or a fade, the repeat cursor over the handles
+        /// that repeat a note or a group (<see cref="RepeatCursorKey"/>), and the arrow with a plus
+        /// where the note tool places a note. A <see cref="MouseCursor"/> as an int otherwise.
+        /// </summary>
+        internal static int CursorOf(Hit hit, AlpsSequencerTool tool)
+        {
+            switch (hit.type)
+            {
+                case HitType.Note:
+                    if (hit.role == "handle" && hit.stack != null && hit.stack.Count > 0 && hit.stack[0] == AlpsHandleRole.Loop)
+                    {
+                        return RepeatCursorKey;
+                    }
+
+                    return (int)(hit.role == "body" ? MouseCursor.Pan : MouseCursor.ResizeHorizontal);
+                case HitType.Block:
+                    return (int)(hit.role == "body" ? MouseCursor.Pan : MouseCursor.ResizeHorizontal);
+                case HitType.Group:
+                    if (hit.role == "gloop")
+                    {
+                        return RepeatCursorKey;
+                    }
+
+                    return (int)(hit.role == "body" ? MouseCursor.Pan : MouseCursor.ResizeHorizontal);
+                case HitType.Copy:
+                    return (int)MouseCursor.Pan;
+                case HitType.Empty:
+                    return (int)(hit.row != null && hit.row.type == RowType.Lane && tool == AlpsSequencerTool.Note ? MouseCursor.ArrowPlus : MouseCursor.Arrow);
+                default:
+                    return (int)MouseCursor.Arrow;
+            }
+        }
+
+        /// <summary>The cursor the lanes show now, as <see cref="CursorOf"/> gives it.</summary>
+        internal int LaneCursor => _cursor;
+
         private void SetCursor(MouseCursor cursor)
+        {
+            SetCursor((int)cursor);
+        }
+
+        private void SetCursor(int cursor)
         {
             if (cursor == _cursor)
             {
@@ -583,6 +647,12 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             _cursor = cursor;
+            if (cursor == RepeatCursorKey)
+            {
+                _laneViewport.style.cursor = new StyleCursor(AlpsSequencerIcons.RepeatCursor);
+                return;
+            }
+
             var property = typeof(Cursor).GetProperty("defaultCursorId", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance);
             if (property == null)
             {
@@ -590,7 +660,7 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             object boxed = new Cursor();
-            property.SetValue(boxed, (int)cursor);
+            property.SetValue(boxed, cursor);
             _laneViewport.style.cursor = new StyleCursor((Cursor)boxed);
         }
 
@@ -605,6 +675,10 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             Focus();
+            if (StartPan(evt, _laneViewport))
+            {
+                return;
+            }
 
             // A show only shown (play mode) takes no edits, and neither does one while another
             // edit is under way, whose undo step it would take.
@@ -815,7 +889,305 @@ namespace AdzukiSoft.ALPS.Editor
             _drag.start = local;
             _drag.startBeat = beat;
             _drag.startContentY = local.y + _scrollY;
+            TakeGroupFits(_drag);
         }
+
+        /// <summary>
+        /// How tight the groups of the notes a drag changes lie around their notes as it starts,
+        /// which they keep while it goes on (<see cref="FollowGroups"/>). A drag of a group's own
+        /// handles sets the group itself, and a sweep changes no note.
+        /// </summary>
+        private void TakeGroupFits(Drag drag)
+        {
+            var sequence = Sequence;
+            if (sequence == null || drag.notes == null || drag.type == "g" || drag.type == "marq")
+            {
+                return;
+            }
+
+            foreach (var note in drag.notes)
+            {
+                if (note == null || note.group == 0 || (drag.groupFits != null && drag.groupFits.ContainsKey(note.group))
+                    || !_cache.groupMembers.TryGetValue(note.group, out var members))
+                {
+                    continue;
+                }
+
+                var group = sequence.FindGroup(note.group);
+                if (group == null)
+                {
+                    continue;
+                }
+
+                Extent(members, out var low, out var high);
+                if (drag.groupFits == null)
+                {
+                    drag.groupFits = new Dictionary<int, AlpsGroupFit>();
+                    drag.groupMembers = new Dictionary<int, List<AlpsNote>>();
+                }
+
+                drag.groupFits[group.id] = AlpsSequenceEditing.FitOf(group, low, high);
+                drag.groupMembers[group.id] = members;
+            }
+        }
+
+        /// <summary>Keeps the groups of the notes dragged as tight around them as they were when the drag began.</summary>
+        private void FollowGroups(AlpsSequence sequence, Drag drag)
+        {
+            if (drag.groupFits == null)
+            {
+                return;
+            }
+
+            foreach (var pair in drag.groupFits)
+            {
+                var group = sequence.FindGroup(pair.Key);
+                if (group == null)
+                {
+                    continue;
+                }
+
+                Extent(drag.groupMembers[pair.Key], out var low, out var high);
+                AlpsSequenceEditing.FollowNotes(group, pair.Value, low, high);
+            }
+        }
+
+        private static void Extent(List<AlpsNote> notes, out double low, out double high)
+        {
+            low = double.PositiveInfinity;
+            high = double.NegativeInfinity;
+            foreach (var note in notes)
+            {
+                low = Math.Min(low, note.start);
+                high = Math.Max(high, note.End);
+            }
+        }
+
+        // --- Snapping to notes and the playhead ---
+
+        /// <summary>
+        /// Where an edge dragged to <paramref name="beat"/> lands: on the grid, or on the edge of
+        /// another note in view or on the playhead when one lies within <see cref="SnapPixels"/>
+        /// and no farther than the grid line, where the guide line then shows (an edge on the
+        /// grid line too lands in the same place, and the guide shows that it meets the note).
+        /// With <paramref name="free"/> (Alt) on neither.
+        /// </summary>
+        private double SnapEdge(Drag drag, double beat, bool free)
+        {
+            drag.guide = null;
+            if (free)
+            {
+                return beat;
+            }
+
+            var grid = Snap(beat, false);
+            if (NearestSnap(drag, beat, out var target) && Pixels(target - beat) <= SnapPixels && Pixels(target - beat) <= Pixels(grid - beat))
+            {
+                drag.guide = target;
+                return target;
+            }
+
+            return grid;
+        }
+
+        /// <summary>
+        /// Where a note <paramref name="length"/> beats long moved to start at
+        /// <paramref name="start"/> lands: its start on the grid, or either of its ends on the
+        /// edge of another note or on the playhead, as <see cref="SnapEdge"/> takes them.
+        /// </summary>
+        private double SnapMove(Drag drag, double start, double length, bool free)
+        {
+            drag.guide = null;
+            if (free)
+            {
+                return start;
+            }
+
+            var best = Snap(start, false);
+            var bestPixels = Pixels(best - start);
+            if (NearestSnap(drag, start, out var head) && Pixels(head - start) <= SnapPixels && Pixels(head - start) <= bestPixels)
+            {
+                best = head;
+                bestPixels = Pixels(head - start);
+                drag.guide = head;
+            }
+
+            var end = start + length;
+            var tailPixels = NearestSnap(drag, end, out var tail) ? Pixels(tail - end) : float.PositiveInfinity;
+            if (tailPixels <= SnapPixels && (tailPixels < bestPixels || (!drag.guide.HasValue && tailPixels <= bestPixels)))
+            {
+                best = tail - length;
+                drag.guide = tail;
+            }
+
+            return best;
+        }
+
+        private float Pixels(double beats)
+        {
+            return (float)Math.Abs(beats * _ppb);
+        }
+
+        /// <summary>The edge of a note in view or the playhead nearest to <paramref name="beat"/>.</summary>
+        private bool NearestSnap(Drag drag, double beat, out double target)
+        {
+            var beats = SnapBeats(drag);
+            target = PlayheadBeat();
+            var found = Sequence != null;
+            var best = found ? Math.Abs(target - beat) : double.PositiveInfinity;
+            var index = Array.BinarySearch(beats, beat);
+            if (index < 0)
+            {
+                index = ~index;
+            }
+
+            for (var i = Math.Max(0, index - 1); i <= Math.Min(beats.Length - 1, index); i++)
+            {
+                if (Math.Abs(beats[i] - beat) < best)
+                {
+                    best = Math.Abs(beats[i] - beat);
+                    target = beats[i];
+                    found = true;
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        /// The starts and ends of the notes on the lanes in view, without the notes the drag
+        /// changes, sorted: what an edge dragged snaps to. Worked out once per drag, from the
+        /// cached index of each lane, and again only after the view scrolled or zoomed.
+        /// </summary>
+        private double[] SnapBeats(Drag drag)
+        {
+            var view = new Vector4(_scrollBeat, _scrollY, _ppb, ViewWidth);
+            if (drag.snapBeats != null && drag.snapView == view)
+            {
+                return drag.snapBeats;
+            }
+
+            // A group's own handles move no note, and its notes' ends are where its round meets them.
+            var skip = new HashSet<int>();
+            if (drag.notes != null && drag.type != "g")
+            {
+                foreach (var note in drag.notes)
+                {
+                    if (note != null)
+                    {
+                        skip.Add(note.id);
+                    }
+                }
+            }
+
+            var beats = new List<double>();
+            var viewHeight = _laneViewport.contentRect.height;
+            var from = XToBeat(-SnapPixels);
+            var to = XToBeat(ViewWidth + SnapPixels);
+            foreach (var row in _rows)
+            {
+                var top = row.y - _scrollY;
+                if (row.type != RowType.Lane || top > viewHeight || top + row.height < 0f)
+                {
+                    continue;
+                }
+
+                foreach (var note in NotesIn(AlpsSequenceEditing.LaneKey(row.track, row.kind), from, to))
+                {
+                    if (!skip.Contains(note.id))
+                    {
+                        beats.Add(note.start);
+                        beats.Add(note.End);
+                    }
+                }
+            }
+
+            beats.Sort();
+            drag.snapBeats = beats.ToArray();
+            drag.snapView = view;
+            return drag.snapBeats;
+        }
+
+        /// <summary>The thin line where a drag snapped to a note or the playhead, or none.</summary>
+        private void ShowSnapGuide(double? beat)
+        {
+            if (!beat.HasValue)
+            {
+                if (_snapGuide.style.display != DisplayStyle.None)
+                {
+                    _snapGuide.style.display = DisplayStyle.None;
+                }
+
+                return;
+            }
+
+            _snapGuide.style.display = DisplayStyle.Flex;
+            _snapGuide.style.left = Mathf.Round(BeatToX(beat.Value));
+        }
+
+        /// <summary>The beat the snap guide line stands on, or null while it is hidden.</summary>
+        internal double? SnapGuideBeat => _drag != null && _snapGuide.style.display == DisplayStyle.Flex ? _drag.guide : null;
+
+        // --- Panning with the middle button ---
+
+        /// <summary>
+        /// A middle button press on the lanes or the ruler starts a pan, unless another edit is
+        /// under way. Returns whether the press was the middle button's.
+        /// </summary>
+        private bool StartPan(PointerDownEvent evt, VisualElement element)
+        {
+            if (evt.button != 2)
+            {
+                return false;
+            }
+
+            evt.StopPropagation();
+            var document = _host.Document;
+            if (_pan != null || _drag != null || _rowDrag != null || _scrubbing || (document != null && document.InEdit))
+            {
+                return true;
+            }
+
+            _pan = new Pan { pointerId = evt.pointerId, element = element, start = evt.position, beat = _scrollBeat, y = _scrollY };
+            element.CapturePointer(evt.pointerId);
+            SetCursor(MouseCursor.Pan);
+            return true;
+        }
+
+        /// <summary>Scrolls along with the pointer while the middle button pans; returns whether it does.</summary>
+        private bool PanTo(IPointerEvent evt)
+        {
+            if (_pan == null || evt.pointerId != _pan.pointerId)
+            {
+                return false;
+            }
+
+            var moved = (Vector2)evt.position - _pan.start;
+            ScrollTo(_pan.beat - moved.x / _ppb, _pan.y - moved.y);
+            return true;
+        }
+
+        /// <summary>Ends a pan; returns whether one went on.</summary>
+        private bool EndPan(IPointerEvent evt = null)
+        {
+            var pan = _pan;
+            if (pan == null || (evt != null && evt.pointerId != pan.pointerId))
+            {
+                return false;
+            }
+
+            _pan = null;
+            if (pan.element.HasPointerCapture(pan.pointerId))
+            {
+                pan.element.ReleasePointer(pan.pointerId);
+            }
+
+            SetCursor(MouseCursor.Arrow);
+            return true;
+        }
+
+        /// <summary>Whether the middle button pans the lanes now.</summary>
+        internal bool Panning => _pan != null;
 
         /// <summary>Moving the selection: a group whose notes all move goes with them.</summary>
         private Drag BodyDrag(AlpsSequence sequence, List<int> ids, double beat, float s0, float e0)
@@ -836,6 +1208,12 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnLanePointerMove(PointerMoveEvent evt)
         {
+            if (PanTo(evt))
+            {
+                evt.StopPropagation();
+                return;
+            }
+
             var local = (Vector2)evt.localPosition;
             var beat = XToBeat(local.x);
             if (_drag == null)
@@ -877,6 +1255,7 @@ namespace AdzukiSoft.ALPS.Editor
             var grid = Grid;
             var min = alt ? AlpsSequenceEditing.MinLength : grid;
             var minBeat = AlpsSequenceEditing.MinBeat(sequence);
+            drag.guide = null;
             switch (drag.type)
             {
                 case "marq":
@@ -939,7 +1318,7 @@ namespace AdzukiSoft.ALPS.Editor
                     }
 
                     drag.stretch = true;
-                    note.length = AlpsSequenceEditing.Rnd(Math.Max(min, Snap(beat, alt) - note.start));
+                    note.length = AlpsSequenceEditing.Rnd(Math.Max(min, SnapEdge(drag, beat, alt) - note.start));
                     break;
                 }
                 case "h":
@@ -972,7 +1351,8 @@ namespace AdzukiSoft.ALPS.Editor
                 }
                 case "body":
                 {
-                    var delta = Snap(drag.s0 + beat - drag.startBeat, alt) - drag.s0;
+                    var snapped = SnapMove(drag, drag.s0 + beat - drag.startBeat, drag.e0 - drag.s0, alt) - drag.s0;
+                    var delta = snapped;
                     foreach (var pair in drag.orig)
                     {
                         delta = Math.Max(delta, minBeat - pair.Value.x);
@@ -981,6 +1361,11 @@ namespace AdzukiSoft.ALPS.Editor
                     foreach (var pair in drag.groupOrig)
                     {
                         delta = Math.Max(delta, minBeat - pair.Value);
+                    }
+
+                    if (delta != snapped)
+                    {
+                        drag.guide = null;
                     }
 
                     if (Math.Abs(delta) > 1e-6)
@@ -1009,7 +1394,7 @@ namespace AdzukiSoft.ALPS.Editor
                         return;
                     }
 
-                    var snapped = Snap(beat, alt);
+                    var snapped = SnapEdge(drag, beat, alt);
                     if (drag.groupRole == "gloop")
                     {
                         AlpsSequenceEditing.SetGroupTimes(span, Math.Max(0, snapped - span.start) / span.span);
@@ -1028,7 +1413,7 @@ namespace AdzukiSoft.ALPS.Editor
                 }
                 case "r":
                 {
-                    var end = Math.Max(Snap(beat, alt), drag.s0 + min);
+                    var end = Math.Max(SnapEdge(drag, beat, alt), drag.s0 + min);
                     foreach (var pair in drag.orig)
                     {
                         var note = pair.Key;
@@ -1045,7 +1430,7 @@ namespace AdzukiSoft.ALPS.Editor
                 }
                 case "l":
                 {
-                    var start = AlpsSequenceEditing.Clamp(Snap(beat, alt), minBeat, drag.e0 - min);
+                    var start = AlpsSequenceEditing.Clamp(SnapEdge(drag, beat, alt), minBeat, drag.e0 - min);
                     foreach (var pair in drag.orig)
                     {
                         var end = pair.Value.x + pair.Value.y;
@@ -1063,6 +1448,8 @@ namespace AdzukiSoft.ALPS.Editor
                     return;
             }
 
+            FollowGroups(sequence, drag);
+            ShowSnapGuide(drag.guide);
             SoftRefresh(drag.notes);
 
             // The lights follow the notes while they are dragged, as they follow a slider: the
@@ -1076,6 +1463,12 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnLanePointerUp(PointerUpEvent evt)
         {
+            if (EndPan(evt))
+            {
+                evt.StopPropagation();
+                return;
+            }
+
             if (_drag == null || evt.pointerId != _drag.pointerId)
             {
                 return;
@@ -1102,6 +1495,7 @@ namespace AdzukiSoft.ALPS.Editor
         {
             var drag = _drag;
             _drag = null;
+            ShowSnapGuide(null);
             var sequence = Sequence;
             if (drag == null || sequence == null)
             {
@@ -1193,7 +1587,8 @@ namespace AdzukiSoft.ALPS.Editor
 
             if (evt.actionKey)
             {
-                var x = evt.currentTarget == _laneViewport ? ((Vector2)evt.localMousePosition).x : 0f;
+                // Around the pointer over the lanes and the ruler, whose x is the lanes' own.
+                var x = evt.currentTarget == _laneViewport || evt.currentTarget == _ruler ? ((Vector2)evt.localMousePosition).x : 0f;
                 ZoomBy(evt.delta.y < 0f ? 1.15f : 1f / 1.15f, x);
             }
             else if (evt.shiftKey || Mathf.Abs(evt.delta.x) > Mathf.Abs(evt.delta.y))
@@ -1215,6 +1610,11 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnRulerPointerDown(PointerDownEvent evt)
         {
+            if (Sequence != null && StartPan(evt, _ruler))
+            {
+                return;
+            }
+
             if (evt.button != 0 || Sequence == null || _host.Document.ReadOnly)
             {
                 return;
@@ -1229,6 +1629,12 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnRulerPointerMove(PointerMoveEvent evt)
         {
+            if (PanTo(evt))
+            {
+                evt.StopPropagation();
+                return;
+            }
+
             if (_scrubbing && _ruler.HasPointerCapture(evt.pointerId))
             {
                 ScrubTo(((Vector2)evt.localPosition).x);
@@ -1237,6 +1643,12 @@ namespace AdzukiSoft.ALPS.Editor
 
         private void OnRulerPointerUp(PointerUpEvent evt)
         {
+            if (EndPan(evt))
+            {
+                evt.StopPropagation();
+                return;
+            }
+
             if (!_scrubbing)
             {
                 return;
@@ -1371,64 +1783,181 @@ namespace AdzukiSoft.ALPS.Editor
 
         // --- Dropping targets from the Hierarchy ---
 
-        private static AlpsTarget DraggedTarget()
+        /// <summary>What a drop of targets does where it lands.</summary>
+        internal enum DropAction
         {
-            foreach (var reference in DragAndDrop.objectReferences)
+            /// <summary>Nothing: not over the tracks, or nothing the show can drive is dragged.</summary>
+            None,
+
+            /// <summary>Over a track's rows: the track drives the first target dropped.</summary>
+            SetTarget,
+
+            /// <summary>Below the tracks: a track for each target dropped.</summary>
+            AddTracks,
+        }
+
+        /// <summary>
+        /// The targets among <paramref name="dragged"/> (targets, or objects with one) that a track
+        /// of the show can drive, once each in the order dragged.
+        /// </summary>
+        internal List<AlpsTarget> DroppableTargets(IEnumerable<UnityEngine.Object> dragged)
+        {
+            var targets = new List<AlpsTarget>();
+            var document = _host.Document;
+            if (document == null || dragged == null)
             {
-                if (reference is AlpsTarget target)
+                return targets;
+            }
+
+            foreach (var reference in dragged)
+            {
+                var target = reference as AlpsTarget;
+                if (target == null && reference is GameObject gameObject)
                 {
-                    return target;
+                    target = gameObject.GetComponent<AlpsTarget>();
                 }
 
-                if (reference is GameObject gameObject)
+                if (target != null && !targets.Contains(target) && document.CanTarget(target))
                 {
-                    var found = gameObject.GetComponent<AlpsTarget>();
-                    if (found != null)
-                    {
-                        return found;
-                    }
+                    targets.Add(target);
                 }
             }
 
-            return null;
+            return targets;
         }
 
-        private bool OverAddRow(Vector2 local)
+        /// <summary>
+        /// What dropping <paramref name="targets"/> at <paramref name="position"/> (in the panel)
+        /// does: over the rows of a track, in the header column or on the lanes, the track
+        /// (<paramref name="trackId"/>) takes the first; over the row below the tracks or the
+        /// space under it, each gets a track of its own.
+        /// </summary>
+        internal DropAction DropAt(Vector2 position, ICollection<AlpsTarget> targets, out int trackId)
         {
-            var row = RowAt(local.y + _scrollY);
-            return row != null && row.type == RowType.Add;
+            trackId = 0;
+            if (targets == null || targets.Count == 0 || !CanEdit)
+            {
+                return DropAction.None;
+            }
+
+            VisualElement over = null;
+            if (_headerViewport.worldBound.Contains(position))
+            {
+                over = _headerViewport;
+            }
+            else if (_laneViewport.worldBound.Contains(position))
+            {
+                over = _laneViewport;
+            }
+
+            if (over == null)
+            {
+                return DropAction.None;
+            }
+
+            var row = RowAt(over.WorldToLocal(position).y + _scrollY);
+            if (row != null && row.type != RowType.Add)
+            {
+                trackId = row.track;
+                return DropAction.SetTarget;
+            }
+
+            return DropAction.AddTracks;
         }
 
+        /// <summary>Whether <paramref name="target"/> lies in a target field, which takes what is dropped on it itself.</summary>
+        private static bool InObjectField(IEventHandler target)
+        {
+            for (var element = target as VisualElement; element != null; element = element.parent)
+            {
+                if (element is ObjectField)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        // UI Toolkit shows a drag as refused wherever no handler sets the visual mode, so every
+        // update over the view sets it, the refusal included.
         private void OnDragUpdated(DragUpdatedEvent evt)
         {
-            var target = DraggedTarget();
-            var over = OverAddRow(evt.localMousePosition) && target != null && CanEdit && _host.Document.CanTarget(target);
-            DragAndDrop.visualMode = over ? DragAndDropVisualMode.Link : DragAndDropVisualMode.Rejected;
-            SetDropActive(over);
+            if (InObjectField(evt.target))
+            {
+                SetDrop(DropAction.None, 0);
+                return;
+            }
+
+            var action = DropAt(evt.mousePosition, DroppableTargets(DragAndDrop.objectReferences), out var trackId);
+            DragAndDrop.visualMode = action == DropAction.None ? DragAndDropVisualMode.Rejected : DragAndDropVisualMode.Link;
+            SetDrop(action, trackId);
+            evt.StopPropagation();
         }
 
         private void OnDragPerform(DragPerformEvent evt)
         {
-            SetDropActive(false);
-            var target = DraggedTarget();
-            if (target == null || !OverAddRow(evt.localMousePosition) || !CanEdit || !_host.Document.CanTarget(target))
+            SetDrop(DropAction.None, 0);
+            if (InObjectField(evt.target))
+            {
+                return;
+            }
+
+            var targets = DroppableTargets(DragAndDrop.objectReferences);
+            var action = DropAt(evt.mousePosition, targets, out var trackId);
+            if (action == DropAction.None)
             {
                 return;
             }
 
             DragAndDrop.AcceptDrag();
-            AddTrackFor(target);
+            evt.StopPropagation();
+            Drop(action, targets, trackId);
         }
 
-        private void SetDropActive(bool on)
+        /// <summary>Carries out a drop as <see cref="DropAt"/> says.</summary>
+        internal void Drop(DropAction action, IList<AlpsTarget> targets, int trackId)
         {
-            if (_dropActive == on)
+            if (targets == null || targets.Count == 0)
             {
                 return;
             }
 
-            _dropActive = on;
-            _dropHint.EnableInClassList("alps-seq__drop-hint--on", on);
+            if (action == DropAction.SetTarget)
+            {
+                SetTarget(trackId, targets[0]);
+            }
+            else if (action == DropAction.AddTracks)
+            {
+                AddTracksFor(targets);
+            }
+        }
+
+        /// <summary>Shows where a drop lands: the header of the track it sets, or the row below the tracks.</summary>
+        private void SetDrop(DropAction action, int trackId)
+        {
+            var track = action == DropAction.SetTarget ? trackId : 0;
+            if (track != _dropTrack)
+            {
+                foreach (var row in _rows)
+                {
+                    if (row.type == RowType.Track && row.header != null)
+                    {
+                        row.header.EnableInClassList("alps-seq__hrow--drop", row.track == track);
+                    }
+                }
+
+                _dropTrack = track;
+            }
+
+            var add = action == DropAction.AddTracks;
+            if (_dropActive == add)
+            {
+                return;
+            }
+
+            _dropActive = add;
+            _dropHint.EnableInClassList("alps-seq__drop-hint--on", add);
             Repaint();
         }
 
@@ -1445,25 +1974,54 @@ namespace AdzukiSoft.ALPS.Editor
             });
         }
 
-        /// <summary>A track for <paramref name="target"/> at the end of the list, as dropping it on the last row does.</summary>
-        public void AddTrackFor(AlpsTarget target)
+        /// <summary>A track for each of <paramref name="targets"/> at the end of the list, as dropping them below the tracks does, all in one undo step.</summary>
+        public void AddTracksFor(IList<AlpsTarget> targets)
         {
-            var document = _host.Document;
-            if (document == null || target == null || !document.CanEdit || !document.CanTarget(target))
+            if (targets == null || targets.Count == 0)
             {
                 return;
             }
 
-            var id = 0;
-            document.BeginEdit("Add ALPS Track");
-            var track = document.Sequence.AddTrack();
-            id = track.id;
-            State.SetRow(id, null);
+            var document = _host.Document;
+            var drives = new List<AlpsTarget>();
+            foreach (var target in targets)
+            {
+                if (target != null && !drives.Contains(target) && document != null && document.CanTarget(target))
+                {
+                    drives.Add(target);
+                }
+            }
+
+            if (drives.Count == 0 || !document.CanEdit)
+            {
+                return;
+            }
+
+            // The tracks are one edit of the sequence, and their targets join its step.
+            const string undoName = "Add ALPS Track";
+            document.BeginEdit(undoName);
+            var ids = new List<int>();
+            foreach (var target in drives)
+            {
+                ids.Add(document.Sequence.AddTrack().id);
+            }
+
+            State.SetRow(ids[ids.Count - 1], null);
             State.ClearSelection();
-            State.Commit(document.Sequence);
-            document.EndEdit(true, "Add ALPS Track", false);
-            document.SetTarget(document.Sequence.FindTrack(id), target);
+            State.Commit(document.Sequence, document.EditStart);
+            document.EndEdit(true, undoName, false);
+            for (var i = 0; i < ids.Count; i++)
+            {
+                document.SetTarget(document.Sequence.FindTrack(ids[i]), drives[i], i == ids.Count - 1);
+            }
+
             Refresh();
+        }
+
+        /// <summary>A track for <paramref name="target"/> at the end of the list.</summary>
+        public void AddTrackFor(AlpsTarget target)
+        {
+            AddTracksFor(new[] { target });
         }
 
         internal void SetTargetById(int trackId, AlpsTarget target)

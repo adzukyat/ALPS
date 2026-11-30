@@ -142,7 +142,13 @@ namespace AdzukiSoft.ALPS.Editor
         private readonly VisualElement _toolbar;
         private readonly DropdownField _showPicker;
         private readonly AlpsSegmentedControl _tools;
+        private readonly Button _toStart;
+        private readonly Button _previousFrame;
         private readonly Button _play;
+        private readonly AlpsVectorIcon _playIcon;
+        private readonly Button _nextFrame;
+        private readonly Button _toEnd;
+        private readonly Slider _zoom;
         private readonly AlpsNumberBox _bpm;
         private readonly AlpsNumberBox _firstBeat;
         private readonly DropdownField _grid;
@@ -166,6 +172,7 @@ namespace AdzukiSoft.ALPS.Editor
         private readonly VisualElement _playhead;
         private readonly VisualElement _rulerPlayhead;
         private readonly VisualElement _marquee;
+        private readonly VisualElement _snapGuide;
         private readonly VisualElement _headerDropLine;
         private readonly VisualElement _laneDropLine;
         private readonly Label _dropHint;
@@ -236,9 +243,16 @@ namespace AdzukiSoft.ALPS.Editor
             _toolbar.AddToClassList("alps-seq__toolbar");
             Add(_toolbar);
 
-            var title = new Label(AlpsStrings.Tr("seq.title"));
-            title.AddToClassList("alps-seq__title");
-            _toolbar.Add(title);
+            // The transport, with Unity Timeline's keys: the start, a frame back, play, a frame on, the end.
+            var transport = Group();
+            transport.name = "alps-seq-transport";
+            transport.AddToClassList("alps-seq__transport");
+            _toStart = TransportButton(transport, "alps-seq-to-start", AlpsSequencerIcons.ToStart, "seq.transport.start.tip", GoToStart, out _);
+            _previousFrame = TransportButton(transport, "alps-seq-previous-frame", AlpsSequencerIcons.PreviousFrame, "seq.transport.previousFrame.tip", () => StepFrame(-1), out _);
+            _play = TransportButton(transport, "alps-seq-play", AlpsSequencerIcons.Play, "seq.play.tip", () => _host.TogglePlay(), out _playIcon);
+            _nextFrame = TransportButton(transport, "alps-seq-next-frame", AlpsSequencerIcons.NextFrame, "seq.transport.nextFrame.tip", () => StepFrame(1), out _);
+            _toEnd = TransportButton(transport, "alps-seq-to-end", AlpsSequencerIcons.ToEnd, "seq.transport.end.tip", GoToEnd, out _);
+            _toolbar.Add(transport);
 
             _showPicker = new DropdownField { name = "alps-seq-show", tooltip = AlpsStrings.Tr("seq.show.tip") };
             _showPicker.AddToClassList("alps-seq__popup");
@@ -246,18 +260,13 @@ namespace AdzukiSoft.ALPS.Editor
             _showPicker.RegisterValueChangedCallback(OnShowPicked);
             _toolbar.Add(_showPicker);
 
-            _tools = new AlpsSegmentedControl(null, AlpsStrings.Tr("seq.tool.select"), AlpsStrings.Tr("seq.tool.note"))
-            {
-                name = "alps-seq-tools",
-                tooltip = AlpsStrings.Tr("seq.tool.select.tip") + "\n" + AlpsStrings.Tr("seq.tool.note.tip"),
-            };
+            _tools = new AlpsSegmentedControl(null, AlpsStrings.Tr("seq.tool.select"), AlpsStrings.Tr("seq.tool.note")) { name = "alps-seq-tools" };
+            _tools.AddToClassList("alps-seq__tools");
             _tools.RegisterValueChangedCallback(evt => SetTool(evt.newValue == 0 ? AlpsSequencerTool.Select : AlpsSequencerTool.Note));
+            var toolItems = _tools.Query<Label>(className: AlpsSegmentedControl.ussClassName + "__item").ToList();
+            AddToolIcon(toolItems[0], AlpsSequencerIcons.Pointer, "seq.tool.select.tip");
+            AddToolIcon(toolItems[1], AlpsSequencerIcons.Pen, "seq.tool.note.tip");
             _toolbar.Add(_tools);
-
-            _play = new Button(() => _host.TogglePlay()) { name = "alps-seq-play", text = AlpsStrings.Tr("seq.play"), tooltip = AlpsStrings.Tr("seq.play.tip") };
-            _play.AddToClassList("alps-seq__button");
-            _play.AddToClassList("alps-seq__play");
-            _toolbar.Add(_play);
 
             var bpmGroup = Group();
             bpmGroup.Add(ToolbarLabel(AlpsStrings.Tr("seq.bpm")));
@@ -313,19 +322,17 @@ namespace AdzukiSoft.ALPS.Editor
             spacer.AddToClassList("alps-seq__spacer");
             _toolbar.Add(spacer);
 
+            // The zoom, on a scale even in ratio: a step along it zooms by as much anywhere.
             var zoomGroup = Group();
-            var viewLabel = ToolbarLabel(AlpsStrings.Tr("seq.view"));
-            viewLabel.AddToClassList("alps-seq__muted");
-            zoomGroup.Add(viewLabel);
-            var zoomOut = new Button(() => ZoomBy(0.8f, null)) { name = "alps-seq-zoom-out", text = "−", tooltip = AlpsStrings.Tr("seq.zoomOut") };
-            zoomOut.AddToClassList("alps-seq__button");
-            zoomOut.AddToClassList("alps-seq__button--small");
-            zoomOut.style.marginRight = 4;
-            var zoomIn = new Button(() => ZoomBy(1.25f, null)) { name = "alps-seq-zoom-in", text = "+", tooltip = AlpsStrings.Tr("seq.zoomIn") };
-            zoomIn.AddToClassList("alps-seq__button");
-            zoomIn.AddToClassList("alps-seq__button--small");
-            zoomGroup.Add(zoomOut);
-            zoomGroup.Add(zoomIn);
+            zoomGroup.tooltip = AlpsStrings.Tr("seq.zoom.tip");
+            var zoomLabel = ToolbarLabel(AlpsStrings.Tr("seq.zoom"));
+            zoomLabel.AddToClassList("alps-seq__muted");
+            zoomGroup.Add(zoomLabel);
+            _zoom = new Slider(Mathf.Log(AlpsSequence.MinPixelsPerBeat, 2f), Mathf.Log(AlpsSequence.MaxPixelsPerBeat, 2f)) { name = "alps-seq-zoom" };
+            _zoom.AddToClassList("alps-seq__zoom");
+            _zoom.SetValueWithoutNotify(Mathf.Log(_ppb, 2f));
+            _zoom.RegisterValueChangedCallback(evt => ZoomTo(Mathf.Pow(2f, evt.newValue), ZoomAnchor()));
+            zoomGroup.Add(_zoom);
             zoomGroup.style.marginRight = 0;
             _toolbar.Add(zoomGroup);
 
@@ -419,6 +426,10 @@ namespace AdzukiSoft.ALPS.Editor
             _marquee.AddToClassList("alps-seq__marquee");
             _marquee.style.display = DisplayStyle.None;
             _overlay.Add(_marquee);
+            _snapGuide = new VisualElement { name = "alps-seq-snap-guide", pickingMode = PickingMode.Ignore };
+            _snapGuide.AddToClassList("alps-seq__snap-guide");
+            _snapGuide.style.display = DisplayStyle.None;
+            _overlay.Add(_snapGuide);
             _laneDropLine = new VisualElement { pickingMode = PickingMode.Ignore };
             _laneDropLine.AddToClassList("alps-seq__dropline");
             _laneDropLine.style.display = DisplayStyle.None;
@@ -453,6 +464,9 @@ namespace AdzukiSoft.ALPS.Editor
                 _showPicker, _tools, _play, _bpm, _firstBeat, _grid, _tap, _headerViewport,
                 AboveTracksHeader, AboveTracksCanvas, RulerOverlay,
             });
+
+            // The rest of the transport, which does not seek in play mode as the ruler does not.
+            _editControls.AddRange(new VisualElement[] { _toStart, _previousFrame, _nextFrame, _toEnd });
             SyncToolbar();
         }
 
@@ -514,6 +528,39 @@ namespace AdzukiSoft.ALPS.Editor
             var label = new Label(text);
             label.AddToClassList("alps-seq__label");
             return label;
+        }
+
+        /// <summary>A button of the transport: an icon and a tooltip that names its key, no text.</summary>
+        private static Button TransportButton(VisualElement group, string name, string[] icon, string tipKey, Action clicked, out AlpsVectorIcon drawn)
+        {
+            var button = new Button(clicked) { name = name, tooltip = AlpsStrings.Tr(tipKey) };
+            button.AddToClassList("alps-seq__button");
+            button.AddToClassList("alps-seq__transport-button");
+            drawn = new AlpsVectorIcon { name = name + "-icon" };
+            drawn.AddToClassList("alps-seq__transport-icon");
+            drawn.SetPaths(icon);
+            button.Add(drawn);
+            group.Add(button);
+            return button;
+        }
+
+        /// <summary>
+        /// An icon before the name of a tool, and the tooltip with its key. A label measures its
+        /// own text only while it has no children, so the name moves into a label of its own
+        /// beside the icon.
+        /// </summary>
+        private static void AddToolIcon(Label item, string[] icon, string tipKey)
+        {
+            item.AddToClassList("alps-seq__tool");
+            item.tooltip = AlpsStrings.Tr(tipKey);
+            var name = new Label(item.text) { pickingMode = PickingMode.Ignore };
+            name.AddToClassList("alps-seq__tool-name");
+            item.text = string.Empty;
+            var drawn = new AlpsVectorIcon();
+            drawn.AddToClassList("alps-seq__tool-icon");
+            drawn.SetPaths(icon);
+            item.Add(drawn);
+            item.Add(name);
         }
 
         // --- Kinds ---
@@ -1313,8 +1360,14 @@ namespace AdzukiSoft.ALPS.Editor
         {
             _tools.SetValueWithoutNotify(State != null && State.Tool == AlpsSequencerTool.Select ? 0 : 1);
             var playing = _host.IsPlaying;
-            _play.text = AlpsStrings.Tr(playing ? "seq.stop" : "seq.play");
-            _play.EnableInClassList("alps-seq__button--on", playing);
+            if (playing != _play.ClassListContains("alps-seq__button--on"))
+            {
+                _playIcon.SetPaths(playing ? AlpsSequencerIcons.Pause : AlpsSequencerIcons.Play);
+                _play.tooltip = AlpsStrings.Tr(playing ? "seq.pause.tip" : "seq.play.tip");
+                _play.EnableInClassList("alps-seq__button--on", playing);
+            }
+
+            _zoom.SetValueWithoutNotify(Mathf.Log(_ppb, 2f));
             _metronome.EnableInClassList("alps-seq__button--on", AlpsSequencerPrefs.Metronome);
             _notice.style.display = _host.PreviewBlocked ? DisplayStyle.Flex : DisplayStyle.None;
             var readOnly = _host.Document != null && _host.Document.ReadOnly;
@@ -1476,10 +1529,20 @@ namespace AdzukiSoft.ALPS.Editor
 
         /// <summary>
         /// Zooms by <paramref name="factor"/>, keeping the beat under <paramref name="anchorX"/>
-        /// (the pointer) in place, or the left edge without one. The zoom travels with the
-        /// sequence but is no undo step, since it changes how the show is seen, not the show.
+        /// (the pointer) in place, or the left edge without one.
         /// </summary>
         public void ZoomBy(float factor, float? anchorX)
+        {
+            ZoomTo(_ppb * factor, anchorX);
+        }
+
+        /// <summary>
+        /// Zooms to <paramref name="pixelsPerBeat"/>, keeping the beat at <paramref name="anchorX"/>
+        /// pixels from the left edge of the lanes where it is, or the left edge without one. The
+        /// zoom travels with the sequence but is no undo step, since it changes how the show is
+        /// seen, not the show.
+        /// </summary>
+        public void ZoomTo(float pixelsPerBeat, float? anchorX)
         {
             var sequence = Sequence;
             if (sequence == null)
@@ -1489,9 +1552,10 @@ namespace AdzukiSoft.ALPS.Editor
 
             var x = anchorX ?? 0f;
             var anchorBeat = XToBeat(x);
-            var ppb = AlpsSequenceEditing.Rnd(Mathf.Clamp(_ppb * factor, AlpsSequence.MinPixelsPerBeat, AlpsSequence.MaxPixelsPerBeat));
+            var ppb = AlpsSequenceEditing.Rnd(Mathf.Clamp(pixelsPerBeat, AlpsSequence.MinPixelsPerBeat, AlpsSequence.MaxPixelsPerBeat));
             _host.Document.SetQuietly(s => s.pixelsPerBeat = ppb);
             _ppb = ppb;
+            _zoom.SetValueWithoutNotify(Mathf.Log(ppb, 2f));
             _scrollBeat = Mathf.Max(LeftLimit(), (float)(anchorBeat - x / ppb));
             UpdateScrollers();
             LayoutLabels();
@@ -1499,6 +1563,93 @@ namespace AdzukiSoft.ALPS.Editor
             RepaintRows();
             _rulerCanvas.MarkDirtyRepaint();
             ViewChanged?.Invoke();
+        }
+
+        /// <summary>Where the zoom slider zooms around: the playhead while it is in view, else the middle of the lanes.</summary>
+        internal float ZoomAnchor()
+        {
+            var x = BeatToX(PlayheadBeat());
+            return x >= 0f && x <= ViewWidth ? x : ViewWidth / 2f;
+        }
+
+        // --- Transport ---
+
+        /// <summary>Whether the transport can move the playhead: a show to edit, not one only shown in play mode, which does not seek.</summary>
+        private bool CanSeek => _host.Document != null && !_host.Document.ReadOnly;
+
+        /// <summary>Shift+,: the playhead to sequence time 0, the show clip's start.</summary>
+        public void GoToStart()
+        {
+            if (CanSeek)
+            {
+                _host.Seek(0.0);
+            }
+        }
+
+        /// <summary>Shift+.: the playhead to the end of the show, the show clip's end.</summary>
+        public void GoToEnd()
+        {
+            if (CanSeek)
+            {
+                _host.Seek(EndSeconds());
+            }
+        }
+
+        /// <summary>The end of the show in sequence seconds: the show clip's length, or the sequence's own without a clip.</summary>
+        internal double EndSeconds()
+        {
+            var document = _host.Document;
+            var clip = document != null ? document.Clip : null;
+            if (clip != null)
+            {
+                return clip.duration;
+            }
+
+            return Sequence != null ? Sequence.DurationSeconds() : 0.0;
+        }
+
+        /// <summary>The frame rate of the director's Timeline, by which , and . step.</summary>
+        internal double FrameRate()
+        {
+            var document = _host.Document;
+            var timeline = document != null && document.director != null ? document.director.playableAsset as UnityEngine.Timeline.TimelineAsset : null;
+            var rate = timeline != null ? timeline.editorSettings.frameRate : 0.0;
+            return rate > 0.0 ? rate : 60.0;
+        }
+
+        /// <summary>
+        /// , and .: the playhead <paramref name="frames"/> frames of the Timeline's frame rate
+        /// back or on, from the frame it is on or the one before or after it when it is between
+        /// two, counted on the director's time as the Timeline window counts them. Stepping
+        /// pauses playback, and the playhead stops at sequence time 0.
+        /// </summary>
+        public void StepFrame(int frames)
+        {
+            var document = _host.Document;
+            if (!CanSeek || frames == 0)
+            {
+                return;
+            }
+
+            if (_host.IsPlaying)
+            {
+                _host.TogglePlay();
+            }
+
+            var rate = FrameRate();
+            var at = document.DirectorTime(_host.PlayheadSeconds) * rate;
+            var nearest = Math.Round(at);
+            double frame;
+            if (Math.Abs(at - nearest) < 1e-6)
+            {
+                frame = nearest + frames;
+            }
+            else
+            {
+                frame = (frames > 0 ? Math.Ceiling(at) : Math.Floor(at)) + frames - Math.Sign(frames);
+            }
+
+            _host.Seek(Math.Max(0.0, document.SequenceSeconds(frame / rate)));
         }
 
         /// <summary>Moves the playhead line to the host's playhead, and keeps it in view while playing.</summary>
