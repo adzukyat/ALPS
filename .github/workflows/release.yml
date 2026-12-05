@@ -1,11 +1,14 @@
 name: Release
 
-# Bumping "version" in package.json on main publishes a GitHub Release tagged
-# v<version> with a .unitypackage attached. A version that already has a tag
-# is left alone, so other edits to package.json do not release again.
+# Bumping "version" in package.json publishes a GitHub Release tagged v<version>
+# with a .unitypackage attached:
+# - Stable versions (no "-" suffix) release only from main.
+# - Prerelease versions (with "-" suffix, e.g. 9.0.0-beta.1) also release from
+#   release/** branches and are marked as GitHub Pre-releases.
+# A version that already has a tag is left alone, so other edits do not re-release.
 on:
   push:
-    branches: [main]
+    branches: [main, 'release/**']
     paths: [package.json]
   workflow_dispatch:
 
@@ -18,8 +21,7 @@ concurrency:
 
 jobs:
   release:
-    # A manual run from another branch would tag that branch, so only main releases.
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/heads/release/')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -31,25 +33,35 @@ jobs:
         run: |
           version="$(jq -r .version package.json)"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
-          if git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
-            echo "Tag v${version} already exists, nothing to release."
-            echo "exists=true" >> "$GITHUB_OUTPUT"
+          if [[ "${version}" == *-* ]]; then
+            prerelease="true"
           else
-            echo "exists=false" >> "$GITHUB_OUTPUT"
+            prerelease="false"
           fi
+          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
+
+          should_release="true"
+          if [[ "${prerelease}" == "false" && "${GITHUB_REF}" != "refs/heads/main" ]]; then
+            echo "Stable version ${version} only releases from main, skipping on ${GITHUB_REF}."
+            should_release="false"
+          elif git rev-parse -q --verify "refs/tags/v${version}" >/dev/null; then
+            echo "Tag v${version} already exists, nothing to release."
+            should_release="false"
+          fi
+          echo "should_release=${should_release}" >> "$GITHUB_OUTPUT"
 
       - name: Check package metadata
-        if: steps.version.outputs.exists == 'false'
+        if: steps.version.outputs.should_release == 'true'
         run: bash scripts/check-package-metadata.sh
 
       - name: Build unitypackage
-        if: steps.version.outputs.exists == 'false'
+        if: steps.version.outputs.should_release == 'true'
         run: python3 .github/scripts/build-unitypackage.py --output "dist/ALPS-v${{ steps.version.outputs.version }}.unitypackage"
 
       # The notes are the CHANGELOG.md section headed "## [<version>]" (or
       # "## <version>"), up to the next "## " heading. Without one they are empty.
       - name: Read release notes
-        if: steps.version.outputs.exists == 'false'
+        if: steps.version.outputs.should_release == 'true'
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
@@ -76,12 +88,18 @@ jobs:
           EOF
 
       - name: Publish release
-        if: steps.version.outputs.exists == 'false'
+        if: steps.version.outputs.should_release == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          PRERELEASE: ${{ steps.version.outputs.prerelease }}
         run: |
+          flags=()
+          if [[ "${PRERELEASE}" == "true" ]]; then
+            flags+=(--prerelease)
+          fi
           gh release create "v${VERSION}" "dist/ALPS-v${VERSION}.unitypackage" \
             --target "${GITHUB_SHA}" \
             --title "v${VERSION}" \
-            --notes-file dist/notes.md
+            --notes-file dist/notes.md \
+            "${flags[@]}"

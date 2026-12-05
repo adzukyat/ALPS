@@ -1,6 +1,6 @@
 {
   "name": "me.adzuki.live-performance-system",
-  "version": "8.0.2",
+  "version": "9.0.0-beta.1",
   "displayName": "Adzuki Live Performance System",
   "description": "Lighting shows for VRChat worlds, written as notes on a beat grid in the ALPS Timeline window, kept in one clip of a Unity Timeline, previewed in the editor and played by an Udon player on VR Stage Lighting fixtures.",
   "unity": "2022.3",
