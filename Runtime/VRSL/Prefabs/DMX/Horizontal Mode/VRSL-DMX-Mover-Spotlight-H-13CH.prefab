@@ -90,7 +90,7 @@ GameObject:
   - component: {fileID: 8307391615182341543}
   - component: {fileID: 4783893417218032075}
   - component: {fileID: 4408414875166786119}
-  m_Layer: 0
+  m_Layer: 14
   m_Name: MoverLightMesh-VolumetricPassMesh
   m_TagString: Untagged
   m_Icon: {fileID: 0}
@@ -272,8 +272,8 @@ MonoBehaviour:
   - {fileID: 4329189394194989142}
   - {fileID: 4408414875166786119}
   coneWidth: 2.5
-  coneLength: 8.5
-  maxConeLength: 1
+  coneLength: 4
+  maxConeLength: 4
   maxMinPan: 180
   maxMinTilt: -180
   foldout: 0
