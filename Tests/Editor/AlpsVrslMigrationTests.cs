@@ -400,5 +400,97 @@ namespace AdzukiSoft.ALPS.Tests
 
             Assert.IsEmpty(AlpsVrslMigration.Find());
         }
+
+        [Test]
+        public void ShowConversion_UpgradesOldVrslFixturesAlongsideTheShow()
+        {
+            var rig = new GameObject("Rig");
+            var container = rig.AddComponent<AlpsContainer>();
+            var mover = Instantiate(DmxMover, rig.transform);
+            mover.name = "Mover 1";
+            var moverFixture = mover.AddComponent<AlpsVRSLFixture>();
+            var bar = Instantiate(DmxMultiLightBar, rig.transform);
+            bar.name = "Bar 1";
+            bar.AddComponent<AlpsVRSLFixture>();
+
+            // An unrelated AudioLink fixture outside the show stays untouched.
+            var audioLink = Instantiate(AudioLinkMover, null);
+            audioLink.name = "House AudioLink";
+
+            var timeline = ScriptableObject.CreateInstance<UnityEngine.Timeline.TimelineAsset>();
+            var director = new GameObject("Show").AddComponent<UnityEngine.Playables.PlayableDirector>();
+            director.playableAsset = timeline;
+            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Rig");
+            director.SetGenericBinding(track, container);
+            var clip = track.CreateClip<AlpsLightingClip>();
+            clip.start = 0.0;
+            clip.duration = 2.0;
+            ((AlpsLightingClip)clip.asset).data.Add(AlpsEffectKind.Brightness);
+            try
+            {
+                var result = AlpsShowConverter.Apply(director);
+
+                Assert.NotNull(result);
+                Assert.AreEqual(2, result.UpgradedFixtureCount);
+                Assert.IsEmpty(result.BlockedFixtures);
+                Assert.AreEqual(AlpsCreateMenu.MoverSpotlight.Path, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(mover));
+                Assert.AreSame(moverFixture, mover.GetComponent<AlpsVRSLFixture>());
+                Assert.IsNull(PackageFixture(mover));
+                Assert.AreEqual(AlpsCreateMenu.MultiLightBar.Path, PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(bar));
+                Assert.NotNull(bar.GetComponent<AlpsVRSLMultiLightBar>(), "Multi light bar upgrades to segmented driver.");
+                Assert.IsNull(bar.GetComponent<AlpsVRSLFixture>());
+                Assert.NotNull(PackageFixture(audioLink), "Unrelated AudioLink fixtures are left alone.");
+                var show = AlpsShowTrack.Find(timeline);
+                Assert.NotNull(show);
+                Assert.AreSame(container, AlpsShowTrack.ResolveTarget(director, show.Sequence.tracks[0]));
+            }
+            finally
+            {
+                Object.DestroyImmediate(timeline);
+            }
+        }
+
+        [Test]
+        public void ShowConversion_UpgradesDirectMultiLightBarAndLegacyVendoredBar()
+        {
+            var oldBar = Instantiate(DmxMultiLightBar, null);
+            oldBar.name = "Old Bar";
+            var oldFixture = oldBar.AddComponent<AlpsVRSLFixture>();
+
+            // An already-vendored multi light bar still using the legacy single-row AlpsVRSLFixture.
+            var vendoredPrefab = AlpsCreateMenu.MultiLightBar.Load();
+            Assert.NotNull(vendoredPrefab);
+            var legacyVendored = (GameObject)PrefabUtility.InstantiatePrefab(vendoredPrefab);
+            legacyVendored.name = "Vendored Bar";
+            legacyVendored.AddComponent<AlpsVRSLFixture>();
+
+            var timeline = ScriptableObject.CreateInstance<UnityEngine.Timeline.TimelineAsset>();
+            var director = new GameObject("Show").AddComponent<UnityEngine.Playables.PlayableDirector>();
+            director.playableAsset = timeline;
+            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Bar");
+            director.SetGenericBinding(track, oldFixture);
+            var clip = track.CreateClip<AlpsLightingClip>();
+            clip.start = 0.0;
+            clip.duration = 2.0;
+            ((AlpsLightingClip)clip.asset).data.Add(AlpsEffectKind.Brightness);
+            try
+            {
+                var result = AlpsShowConverter.Apply(director);
+
+                Assert.NotNull(result);
+                Assert.AreEqual(2, result.UpgradedFixtureCount);
+                var barComponent = oldBar.GetComponent<AlpsVRSLMultiLightBar>();
+                Assert.NotNull(barComponent);
+                Assert.AreEqual(AlpsVRSLMultiLightBar.SegmentCount, barComponent.Fixtures().Count);
+                Assert.AreSame(barComponent, AlpsShowTrack.ResolveTarget(director, AlpsShowTrack.Find(timeline).Sequence.tracks[0]),
+                    "The converted show track targets the upgraded multi light bar.");
+                Assert.NotNull(legacyVendored.GetComponent<AlpsVRSLMultiLightBar>());
+                Assert.IsNull(legacyVendored.GetComponent<AlpsVRSLFixture>());
+            }
+            finally
+            {
+                Object.DestroyImmediate(timeline);
+            }
+        }
     }
 }

@@ -170,6 +170,73 @@ namespace AdzukiSoft.ALPS.Editor
             return items;
         }
 
+        /// <summary>
+        /// Old VRSL fixtures to upgrade alongside a show: every ALPS or DMX fixture of the
+        /// package below the show's bound targets, plus any ALPS fixture of the package in the
+        /// show's scenes. Blocked fixtures are included so callers can report them.
+        /// </summary>
+        internal static List<AlpsVrslMigrationItem> FindForShow(IEnumerable<GameObject> targetRoots, IEnumerable<Scene> scenes)
+        {
+            _packagePrefabs = null;
+            var items = new List<AlpsVrslMigrationItem>();
+            var seen = new HashSet<GameObject>();
+
+            if (targetRoots != null)
+            {
+                foreach (var root in targetRoots)
+                {
+                    if (root == null)
+                    {
+                        continue;
+                    }
+
+                    foreach (var transform in root.GetComponentsInChildren<Transform>(true))
+                    {
+                        if (!seen.Add(transform.gameObject))
+                        {
+                            continue;
+                        }
+
+                        var item = Describe(transform.gameObject);
+                        if (item != null && item.Source != AlpsVrslMigrationSource.AudioLinkFixture)
+                        {
+                            items.Add(item);
+                        }
+                    }
+                }
+            }
+
+            if (scenes != null)
+            {
+                foreach (var scene in scenes)
+                {
+                    if (!scene.IsValid() || !scene.isLoaded)
+                    {
+                        continue;
+                    }
+
+                    foreach (var root in scene.GetRootGameObjects())
+                    {
+                        foreach (var transform in root.GetComponentsInChildren<Transform>(true))
+                        {
+                            if (!seen.Add(transform.gameObject))
+                            {
+                                continue;
+                            }
+
+                            var item = Describe(transform.gameObject);
+                            if (item != null && item.Source == AlpsVrslMigrationSource.AlpsFixture)
+                            {
+                                items.Add(item);
+                            }
+                        }
+                    }
+                }
+            }
+
+            return items;
+        }
+
         private static void Collect(GameObject root, List<AlpsVrslMigrationItem> items)
         {
             foreach (var transform in root.GetComponentsInChildren<Transform>(true))
@@ -525,10 +592,20 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>Converts the fixtures as one undo step and returns the fixtures they became.</summary>
         public static List<GameObject> Convert(IEnumerable<AlpsVrslMigrationItem> items)
         {
-            var converted = new List<GameObject>();
             Undo.IncrementCurrentGroup();
             Undo.SetCurrentGroupName("Migrate VRSL Fixtures");
             var group = Undo.GetCurrentGroup();
+            var converted = ConvertInCurrentUndoGroup(items);
+            Undo.SetCurrentGroupName("Migrate VRSL Fixtures");
+            Undo.CollapseUndoOperations(group);
+            AlpsPreviewDriver.MarkDirty();
+            return converted;
+        }
+
+        /// <summary>Converts the fixtures inside the caller's undo group and returns what they became.</summary>
+        internal static List<GameObject> ConvertInCurrentUndoGroup(IEnumerable<AlpsVrslMigrationItem> items)
+        {
+            var converted = new List<GameObject>();
             foreach (var item in items)
             {
                 if (item.Root == null || item.Blocked)
@@ -561,9 +638,6 @@ namespace AdzukiSoft.ALPS.Editor
                 converted.Add(root);
             }
 
-            Undo.SetCurrentGroupName("Migrate VRSL Fixtures");
-            Undo.CollapseUndoOperations(group);
-            AlpsPreviewDriver.MarkDirty();
             return converted;
         }
 
@@ -756,13 +830,12 @@ namespace AdzukiSoft.ALPS.Editor
                 Mathf.Approximately(by.z, 0f) ? value.z : value.z / by.z);
         }
 
-        /// <summary>Hands the tracks bound to a fixture that is going away to the one taking its place.</summary>
         /// <summary>
         /// A multi light bar is driven segment by segment, so the single fixture an older
         /// version put on it gives way to the bar and its segments. Tracks bound to that
         /// fixture are bound to the bar, and drive its twelve segments from then on.
         /// </summary>
-        private static void UseSegments(GameObject root)
+        internal static void UseSegments(GameObject root)
         {
             var bar = root.GetComponent<AlpsVRSLMultiLightBar>();
             if (bar == null)
@@ -813,7 +886,7 @@ namespace AdzukiSoft.ALPS.Editor
                 {
                     if (track != null && AlpsShowTrack.ResolveTarget(director, track) == from)
                     {
-                        Undo.RecordObject(director, "Migrate VRSL Fixtures");
+                        Undo.RegisterCompleteObjectUndo(director, "Migrate VRSL Fixtures");
                         director.SetReferenceValue(track.target.exposedName, to);
                         EditorUtility.SetDirty(director);
                     }

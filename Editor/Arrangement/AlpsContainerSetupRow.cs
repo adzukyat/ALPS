@@ -76,7 +76,7 @@ namespace AdzukiSoft.ALPS.Editor
                     AlpsTimelineSetup.Open(AlpsTimelineSetup.FindDirector(_container));
                     break;
                 case AlpsContainerSetupStep.Convert:
-                    AlpsShowConversionWindow.Open();
+                    AlpsShowConverter.RunInteractive(AlpsTimelineSetup.FindOldDirector(_container));
                     break;
             }
 

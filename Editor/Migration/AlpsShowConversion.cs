@@ -74,6 +74,15 @@ namespace AdzukiSoft.ALPS.Editor
         /// <summary>Lighting clips found in the Timeline, converted or not.</summary>
         public int ClipCount;
 
+        /// <summary>Tracks merged into another track sharing the same target without overlapping in time.</summary>
+        public int MergedTrackCount;
+
+        /// <summary>Old fixtures upgraded alongside the show.</summary>
+        public int UpgradedFixtureCount;
+
+        /// <summary>Old fixtures found alongside the show that could not be upgraded automatically.</summary>
+        public readonly List<AlpsVrslMigrationItem> BlockedFixtures = new List<AlpsVrslMigrationItem>();
+
         public int CountOf(AlpsConversionSeverity severity)
         {
             var count = 0;
@@ -159,6 +168,13 @@ namespace AdzukiSoft.ALPS.Editor
             {
                 walk.Visit(track, false);
             }
+
+            foreach (var lane in walk.Lanes.Values)
+            {
+                MeetNeighbours(result.Sequence, lane);
+            }
+
+            MergeTracks(result, walk.Lanes);
 
             foreach (var lane in walk.Lanes.Values)
             {
@@ -784,6 +800,217 @@ namespace AdzukiSoft.ALPS.Editor
             }
 
             return hits;
+        }
+
+        /// <summary>
+        /// Combines tracks pointing to the same target when they do not overlap on any effect
+        /// lane and merging them does not invert priority with any intervening track sharing a
+        /// fixture. Runs after per-track blends are trimmed and before <see cref="RotateFlows"/>
+        /// so merged lanes count ordinals together.
+        /// </summary>
+        private static void MergeTracks(AlpsShowConversionResult result, Dictionary<string, List<Placed>> lanes)
+        {
+            var tracks = result.Sequence.tracks;
+            if (tracks.Count < 2)
+            {
+                return;
+            }
+
+            var fixturesOf = new Dictionary<AlpsTarget, HashSet<AlpsFixture>>();
+            foreach (var target in result.Targets)
+            {
+                if (target == null || fixturesOf.ContainsKey(target))
+                {
+                    continue;
+                }
+
+                var set = new HashSet<AlpsFixture>();
+                foreach (var fixture in target.Fixtures())
+                {
+                    if (fixture != null)
+                    {
+                        set.Add(fixture);
+                    }
+                }
+
+                fixturesOf.Add(target, set);
+            }
+
+            var notesByTrack = new Dictionary<int, List<AlpsNote>>(tracks.Count);
+            foreach (var track in tracks)
+            {
+                notesByTrack[track.id] = new List<AlpsNote>();
+            }
+
+            foreach (var note in result.Sequence.notes)
+            {
+                if (notesByTrack.TryGetValue(note.track, out var list))
+                {
+                    list.Add(note);
+                }
+            }
+
+            for (var b = 1; b < tracks.Count; b++)
+            {
+                var target = result.Targets[b];
+                if (target == null)
+                {
+                    continue;
+                }
+
+                for (var a = 0; a < b; a++)
+                {
+                    if (result.Targets[a] != target)
+                    {
+                        continue;
+                    }
+
+                    var notesA = notesByTrack[tracks[a].id];
+                    var notesB = notesByTrack[tracks[b].id];
+                    if (TracksOverlap(notesA, notesB))
+                    {
+                        continue;
+                    }
+
+                    if (CanCrossIntervening(a, b, target, notesB, tracks, result.Targets, notesByTrack, fixturesOf))
+                    {
+                        AbsorbTrack(result, lanes, notesByTrack, a, b);
+                        result.MergedTrackCount++;
+                        b--;
+                        break;
+                    }
+
+                    if (CanCrossIntervening(a, b, target, notesA, tracks, result.Targets, notesByTrack, fixturesOf))
+                    {
+                        AbsorbTrack(result, lanes, notesByTrack, b, a);
+                        result.MergedTrackCount++;
+                        b -= 2;
+                        break;
+                    }
+                }
+            }
+        }
+
+        private static bool CanCrossIntervening(
+            int a,
+            int b,
+            AlpsTarget target,
+            List<AlpsNote> movingNotes,
+            List<AlpsSequenceTrack> tracks,
+            List<AlpsTarget> targets,
+            Dictionary<int, List<AlpsNote>> notesByTrack,
+            Dictionary<AlpsTarget, HashSet<AlpsFixture>> fixturesOf)
+        {
+            if (movingNotes.Count == 0)
+            {
+                return true;
+            }
+
+            for (var m = a + 1; m < b; m++)
+            {
+                var other = targets[m];
+                if (!TargetsInteract(target, other, fixturesOf))
+                {
+                    continue;
+                }
+
+                if (TracksOverlap(movingNotes, notesByTrack[tracks[m].id]))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool TargetsInteract(
+            AlpsTarget a,
+            AlpsTarget b,
+            Dictionary<AlpsTarget, HashSet<AlpsFixture>> fixturesOf)
+        {
+            if (a == null || b == null)
+            {
+                return false;
+            }
+
+            if (a == b)
+            {
+                return true;
+            }
+
+            return fixturesOf.TryGetValue(a, out var setA)
+                && fixturesOf.TryGetValue(b, out var setB)
+                && setA.Overlaps(setB);
+        }
+
+        private static bool TracksOverlap(List<AlpsNote> a, List<AlpsNote> b)
+        {
+            for (var i = 0; i < a.Count; i++)
+            {
+                var na = a[i];
+                var endA = na.start + na.length;
+                for (var j = 0; j < b.Count; j++)
+                {
+                    var nb = b[j];
+                    if (na.kind != nb.kind)
+                    {
+                        continue;
+                    }
+
+                    if (endA > nb.start + Eps && nb.start + nb.length > na.start + Eps)
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        private static void AbsorbTrack(
+            AlpsShowConversionResult result,
+            Dictionary<string, List<Placed>> lanes,
+            Dictionary<int, List<AlpsNote>> notesByTrack,
+            int intoIndex,
+            int fromIndex)
+        {
+            var into = result.Sequence.tracks[intoIndex];
+            var from = result.Sequence.tracks[fromIndex];
+
+            var fromNotes = notesByTrack[from.id];
+            var intoNotes = notesByTrack[into.id];
+            foreach (var note in fromNotes)
+            {
+                note.track = into.id;
+                intoNotes.Add(note);
+            }
+
+            notesByTrack.Remove(from.id);
+
+            foreach (var kind in AlpsEffectCatalog.Order)
+            {
+                var fromKey = from.id + "|" + (int)kind;
+                if (!lanes.TryGetValue(fromKey, out var fromLane))
+                {
+                    continue;
+                }
+
+                var intoKey = into.id + "|" + (int)kind;
+                if (!lanes.TryGetValue(intoKey, out var intoLane))
+                {
+                    lanes[intoKey] = fromLane;
+                }
+                else
+                {
+                    intoLane.AddRange(fromLane);
+                }
+
+                lanes.Remove(fromKey);
+            }
+
+            result.Sequence.tracks.RemoveAt(fromIndex);
+            result.Targets.RemoveAt(fromIndex);
+            result.Sources.RemoveAt(fromIndex);
         }
 
         /// <summary>

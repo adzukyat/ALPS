@@ -1414,5 +1414,217 @@ namespace AdzukiSoft.ALPS.Tests
 
             Assert.AreEqual(0, failures, "The second clip's first cycle, red, is where the compiler counts the lane to.");
         }
+
+        // --- Merging non-overlapping tracks sharing a target ---
+
+        [Test]
+        public void SameContainerTracks_WithoutTimeOverlap_MergeIntoOneTrack()
+        {
+            var timeline = NewTimeline();
+            var director = Director(timeline);
+            var container = Container(4, "Movers");
+            var first = Track(timeline, "Verse");
+            var second = Track(timeline, "Chorus");
+            director.SetGenericBinding(first, container);
+            director.SetGenericBinding(second, container);
+            Add(Clip(first, 0.0, 2.0), AlpsEffectKind.Brightness);
+            Add(Clip(second, 2.0, 2.0), AlpsEffectKind.Brightness).fadeInBeats = 1f;
+
+            var result = Convert(timeline, director);
+
+            Assert.AreEqual(1, result.Sequence.tracks.Count);
+            Assert.AreEqual(1, result.MergedTrackCount);
+            Assert.AreSame(container, result.Targets[0]);
+            var notes = NotesOf(result, AlpsEffectKind.Brightness);
+            Assert.AreEqual(2, notes.Count);
+            Assert.AreEqual(result.Sequence.tracks[0].id, notes[0].track);
+            Assert.AreEqual(result.Sequence.tracks[0].id, notes[1].track);
+            Assert.AreEqual(4f - AlpsShowConversion.HairGap, notes[0].End, 1e-5f,
+                "A touching brightness fade-in on the merged track still comes in from dark.");
+        }
+
+        [Test]
+        public void SameContainerTracks_WithDifferentEffectKindsAtSameTime_MergeIntoOneTrack()
+        {
+            var timeline = NewTimeline();
+            var director = Director(timeline);
+            var container = Container(4, "Movers");
+            var moveTrack = Track(timeline, "Move");
+            var colorTrack = Track(timeline, "Color");
+            director.SetGenericBinding(moveTrack, container);
+            director.SetGenericBinding(colorTrack, container);
+            Add(Clip(moveTrack, 0.0, 4.0), AlpsEffectKind.Move);
+            var colorSet = Clip(colorTrack, 0.0, 4.0);
+            Add(colorSet, AlpsEffectKind.Color).colorStops = new List<AlpsColorStop> { new AlpsColorStop(Color.red) };
+            Add(colorSet, AlpsEffectKind.Brightness);
+
+            var result = Convert(timeline, director);
+
+            Assert.AreEqual(1, result.Sequence.tracks.Count);
+            Assert.AreEqual(1, result.MergedTrackCount);
+            Assert.AreEqual(3, result.Sequence.notes.Count);
+            Assert.IsTrue(result.Sequence.notes.All(note => note.track == result.Sequence.tracks[0].id));
+        }
+
+        [Test]
+        public void SameContainerTracks_WithOverlappingSameEffect_StaySeparate()
+        {
+            var timeline = NewTimeline();
+            var director = Director(timeline);
+            var container = Container(4, "Movers");
+            var first = Track(timeline, "Base");
+            var second = Track(timeline, "Flash");
+            director.SetGenericBinding(first, container);
+            director.SetGenericBinding(second, container);
+            Add(Clip(first, 0.0, 4.0), AlpsEffectKind.Brightness);
+            Add(Clip(second, 2.0, 2.0), AlpsEffectKind.Brightness);
+
+            var result = Convert(timeline, director);
+
+            Assert.AreEqual(2, result.Sequence.tracks.Count);
+            Assert.AreEqual(0, result.MergedTrackCount);
+        }
+
+        [Test]
+        public void SameContainerTracks_WithInterveningSharedFixtureTrack_PreservePriority()
+        {
+            // Case A: All [0,2], Left [2,4], All [2,4] -> All [0,2] merges down into All [2,4] so All stays after Left.
+            var allObj = new GameObject("All");
+            _created.Add(allObj);
+            var all = allObj.AddComponent<AlpsContainer>();
+            var leftObj = new GameObject("Left");
+            leftObj.transform.SetParent(allObj.transform);
+            var left = leftObj.AddComponent<AlpsContainer>();
+            var fixture = new GameObject("Head 1");
+            fixture.transform.SetParent(leftObj.transform);
+            fixture.AddComponent<AlpsVRSLFixture>();
+
+            var timelineA = NewTimeline();
+            var directorA = Director(timelineA);
+            var a1 = Track(timelineA, "All 1");
+            var mid = Track(timelineA, "Left");
+            var a2 = Track(timelineA, "All 2");
+            directorA.SetGenericBinding(a1, all);
+            directorA.SetGenericBinding(mid, left);
+            directorA.SetGenericBinding(a2, all);
+            Add(Clip(a1, 0.0, 2.0), AlpsEffectKind.Brightness);
+            Add(Clip(mid, 2.0, 2.0), AlpsEffectKind.Brightness);
+            Add(Clip(a2, 2.0, 2.0), AlpsEffectKind.Brightness);
+
+            var resultA = Convert(timelineA, directorA);
+            Assert.AreEqual(2, resultA.Sequence.tracks.Count);
+            Assert.AreEqual(1, resultA.MergedTrackCount);
+            CollectionAssert.AreEqual(new AlpsTarget[] { left, all }, resultA.Targets,
+                "All stays after Left so All [2,4] still overrides Left [2,4].");
+
+            // Case B: All [0,2], Left [0,4], All [2,4] -> cannot merge either way without inverting priority.
+            var timelineB = NewTimeline();
+            var directorB = Director(timelineB);
+            var b1 = Track(timelineB, "All 1");
+            var midB = Track(timelineB, "Left");
+            var b2 = Track(timelineB, "All 2");
+            directorB.SetGenericBinding(b1, all);
+            directorB.SetGenericBinding(midB, left);
+            directorB.SetGenericBinding(b2, all);
+            Add(Clip(b1, 0.0, 2.0), AlpsEffectKind.Brightness);
+            Add(Clip(midB, 0.0, 4.0), AlpsEffectKind.Brightness);
+            Add(Clip(b2, 2.0, 2.0), AlpsEffectKind.Brightness);
+
+            var resultB = Convert(timelineB, directorB);
+            Assert.AreEqual(3, resultB.Sequence.tracks.Count);
+            Assert.AreEqual(0, resultB.MergedTrackCount);
+            CollectionAssert.AreEqual(new AlpsTarget[] { all, left, all }, resultB.Targets);
+        }
+
+        [Test]
+        public void SameContainerTracks_MergedFlowingPalettes_KeepTheirFirstEntry()
+        {
+            var timeline = NewTimeline();
+            var director = Director(timeline);
+            var container = Container(4, "Movers");
+            var first = Track(timeline, "Part 1");
+            var second = Track(timeline, "Part 2");
+            director.SetGenericBinding(first, container);
+            director.SetGenericBinding(second, container);
+
+            var colors = new[] { Color.red, Color.green, Color.blue };
+            var firstSet = Clip(first, 0.0, 1.0);
+            firstSet.phase.beatsPerCycle = 1f;
+            var c1 = Add(firstSet, AlpsEffectKind.Color);
+            c1.colorStops = colors.Select(c => new AlpsColorStop(c)).ToList();
+            c1.colorPhasing.timing = AlpsTimingMode.PerCycle;
+
+            var secondSet = Clip(second, 2.0, 1.0);
+            secondSet.phase.beatsPerCycle = 1f;
+            var c2 = Add(secondSet, AlpsEffectKind.Color);
+            c2.colorStops = colors.Select(c => new AlpsColorStop(c)).ToList();
+            c2.colorPhasing.timing = AlpsTimingMode.PerCycle;
+
+            var result = Convert(timeline, director);
+            Assert.AreEqual(1, result.Sequence.tracks.Count);
+            var notes = NotesOf(result, AlpsEffectKind.Color);
+            var ord = (int)CompiledRow(result.Sequence, AlpsEffectKind.Color, 1)[AlpsShowLayout.NoteOrd];
+            Assert.AreEqual(Color.red, notes[1].effect.colors[ord % colors.Length].color,
+                "Flowing palettes rotate after merging so the second clip still opens on its own first colour.");
+        }
+
+        [Test]
+        public void UnboundTracks_NeverMerge()
+        {
+            var timeline = NewTimeline();
+            var director = Director(timeline);
+            var first = Track(timeline, "Unbound 1");
+            var second = Track(timeline, "Unbound 2");
+            Add(Clip(first, 0.0, 2.0), AlpsEffectKind.Brightness);
+            Add(Clip(second, 4.0, 2.0), AlpsEffectKind.Brightness);
+
+            var result = Convert(timeline, director);
+
+            Assert.AreEqual(2, result.Sequence.tracks.Count);
+            Assert.AreEqual(0, result.MergedTrackCount);
+        }
+
+        [Test]
+        public void DirectorLookups_FindDirectorFromTrackClipAndProfile()
+        {
+            var timeline = NewTimeline();
+            var director = Director(timeline);
+            var track = Track(timeline, "Wash");
+            director.SetGenericBinding(track, Container(2));
+            Clip(track, 0.0, 2.0, out var timelineClip);
+            var clipAsset = (AlpsLightingClip)timelineClip.asset;
+            var profile = ScriptableObject.CreateInstance<AlpsClipProfile>();
+            _created.Add(profile);
+            clipAsset.profile = profile;
+
+            Assert.AreSame(director, AlpsShowConverter.FindDirectorFor(track));
+            Assert.AreSame(director, AlpsShowConverter.FindDirectorFor(clipAsset));
+            CollectionAssert.AreEqual(new[] { director }, AlpsShowConverter.FindDirectorsFor(profile));
+        }
+
+        [Test]
+        public void FormatConsoleReport_IncludesSummaryMergedTracksAndFixtureStatus()
+        {
+            var set = OneClip(out var timeline, out var director);
+            set.order = AlpsOrderMode.Random;
+            Add(set, AlpsEffectKind.Brightness);
+            var result = AlpsShowConverter.Apply(director);
+            result.MergedTrackCount = 2;
+            result.UpgradedFixtureCount = 3;
+            result.BlockedFixtures.Add(new AlpsVrslMigrationItem
+            {
+                Root = director.gameObject,
+                BlockedKey = AlpsVrslMigration.BlockedNested,
+            });
+
+            var report = AlpsShowConverter.FormatConsoleReport(director, result);
+
+            StringAssert.Contains("[ALPS]", report);
+            StringAssert.Contains(AlpsStrings.Tr("convert.console.merged", 2), report);
+            StringAssert.Contains(AlpsStrings.Tr("convert.console.fixtures", 3), report);
+            StringAssert.Contains(AlpsStrings.Tr("convert.console.fixturesBlocked", 1), report);
+            StringAssert.Contains(AlpsStrings.Tr(AlpsVrslMigration.BlockedNested), report);
+            StringAssert.Contains(result.ReportText().Trim(), report);
+        }
     }
 }

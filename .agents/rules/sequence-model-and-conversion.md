@@ -50,11 +50,12 @@ Plain serializable classes authored in **beats** (4 beats per bar):
 
 ## Converter of Old Shows (`Editor/Migration`)
 
-- Entry: `ALPS > Convert Shows to ALPS Timeline` (`AlpsShowConversionWindow`, `AlpsShowConverter.Apply`, mapping in `AlpsShowConversion*.cs`).
-- Converts lighting tracks of a Timeline into one show track approximately, with a clip-by-clip report of approximations and omissions (`AlpsShowConverter.Preview` generates the report for the window).
+- Entry: Inspector buttons on `AlpsContainerSetupRow` and `AlpsLegacyShowEditors` (`AlpsLightingTrack`, `AlpsLightingClip`, `AlpsClipProfile`), plus `ALPS > Convert Shows to ALPS Timeline` (`AlpsShowConverter.RunInteractive` / `RunInteractiveAll`, `AlpsShowConverter.Apply`, mapping in `AlpsShowConversion*.cs`). There is no separate show-conversion window: pressing the button converts directly, logs the detailed report to the Console (`AlpsShowConverter.FormatConsoleReport`), and displays a short completion popup (`convert.done`).
+- **Fixture upgrades alongside show conversion**: `AlpsShowConverter.Apply` upgrades old fixtures inside the same undo group before converting tracks — migrating legacy `AlpsContainer.LegacyFixtures` order, upgrading stock VRSL package fixtures (`AlpsVrslMigration.FindForShow` / `ConvertInCurrentUndoGroup`), and upgrading any already-vendored Multi Light Bars still carrying `AlpsVRSLFixture` (`AlpsVrslMigration.UseSegments`). Blocked fixtures are recorded on `AlpsShowConversionResult.BlockedFixtures` and printed in the Console report.
 - **`AlpsShowConversion.Convert` (pure mapping, covered by `AlpsShowConversionTests`)**:
   - Tempo is the old show BPM; note beats are seconds at that tempo.
   - Each old track becomes a sequence track in old compiler order with its binding as target.
+  - **Same-target track merging**: Multiple tracks pointing to the same non-null target whose notes do not overlap on any effect lane merge into one track whenever merging does not invert priority across an intervening track sharing fixtures (`MergeTracks`, run after per-track `MeetNeighbours` and before final `MeetNeighbours` + `RotateFlows`).
   - Old phase -> note timing: wave cycle -> `repeat`, rise/fall -> fades, rise+hold+fall -> `hit`, delay -> `lag`, offsets & Clip In -> `clipIn`, negative delay -> reversed order.
   - Ranges -> swings, sways, and return levels; eases -> sine or push; fire chance -> random light; palettes -> flowing entries.
   - Even/odd halves differing only in values merge into one note with odd/even values (halves sweeping opposite ranges -> one swing with odd/even amounts = scissors; halves flowing palettes half a round apart -> one palette with `colorOffset` of half its entries).
