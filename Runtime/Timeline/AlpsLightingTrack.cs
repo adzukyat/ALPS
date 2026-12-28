@@ -7,10 +7,13 @@ using UnityEngine.Timeline;
 namespace AdzukiSoft.ALPS
 {
     /// <summary>
-    /// A lighting lane bound to an ALPS Container, which drives every fixture below it, or
-    /// to a single fixture. Tracks lower in the timeline act as layers above the ones before
-    /// them, and override tracks nest the same way.
+    /// The old lighting lane bound to an ALPS Container or a single fixture, whose clips held
+    /// effects on a shared phase. It no longer plays: shows are notes of an
+    /// <see cref="AlpsShowTrack"/> now, and the old tracks and clips stay only as data the
+    /// converter reads, with their script GUIDs. The compiler warns about a Timeline that still
+    /// holds them, and a build removes them. Timeline no longer offers them in its add menu.
     /// </summary>
+    [HideInMenu]
     [DisplayName("ALPS/Lighting Track")]
     [TrackColor(0.82f, 0.92f, 0.33f)]
     [TrackClipType(typeof(AlpsLightingClip))]
@@ -20,9 +23,9 @@ namespace AdzukiSoft.ALPS
         public const float DefaultBpm = 120f;
 
         /// <summary>
-        /// The show's tempo, one value for the whole timeline. Every ALPS track keeps a copy
-        /// so the value survives deleting any one track. It is edited as 全体BPM in the clip
-        /// inspector, so the track inspector does not show it. Read it through <see cref="ShowBpm"/>.
+        /// The show's tempo, one value for the whole timeline. Every old track kept a copy so
+        /// the value survived deleting any one track. The converter reads it through
+        /// <see cref="ShowBpm"/>.
         /// </summary>
         [HideInInspector] [Min(1f)] public float bpm = DefaultBpm;
 
@@ -65,27 +68,9 @@ namespace AdzukiSoft.ALPS
         private static Playable CreateMixer(PlayableGraph graph, GameObject go, int inputCount)
         {
             var director = go != null ? go.GetComponent<PlayableDirector>() : null;
-
-            // A rebuilt graph means clips may have moved, so the compiled show is rebuilt too.
-            AlpsPreviewDriver.Invalidate(director);
-
             var playable = ScriptPlayable<AlpsLightingMixer>.Create(graph, inputCount);
             playable.GetBehaviour().director = director;
             return playable;
-        }
-
-        public override void GatherProperties(PlayableDirector director, IPropertyCollector driver)
-        {
-            var target = director != null ? director.GetGenericBinding(RootTrack) as AlpsTarget : null;
-            if (target == null)
-            {
-                return;
-            }
-
-            foreach (var fixture in target.Fixtures())
-            {
-                fixture.GatherPreviewProperties(driver);
-            }
         }
 
         public IEnumerable<TimelineClip> GetAlpsClips()

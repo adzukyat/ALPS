@@ -63,8 +63,8 @@ namespace AdzukiSoft.ALPS.Tests
             }
 
             _data = Keep(AlpsShowPlayer.CreateShowTexture(AlpsShowPlayer.PackShowData(
-                show.clips, show.effects, show.parameters, show.colors, show.gobos, show.positions,
-                show.bucketStart, show.bucketClips, show.bucketSeconds, show.groupCount, show.groupIndex,
+                show.notes, show.effects, show.tempo, show.colors, show.gobos, show.positions,
+                show.bucketStart, show.bucketNotes, show.bucketBeats, show.bucketOrigin, show.groupCount, show.groupIndex,
                 FixtureCount, defaults ?? NeutralDefaults(FixtureCount), info, rows, aim ?? new float[FixtureCount * AlpsShowPlayer.GpuAimStride],
                 penlight ?? show.penlight)));
             var framesShader = Shader.Find(AlpsPreviewDriver.GpuFramesShader);
@@ -87,7 +87,7 @@ namespace AdzukiSoft.ALPS.Tests
             Penlight = Keep(AlpsPreviewDriver.CreateGpuTarget("Penlight", AlpsShowPlayer.GpuPenlightWidth, AlpsShowPlayer.GpuMaxPenlightAreas));
         }
 
-        /// <summary>Every fixture's frame at <paramref name="time"/>, channel after channel.</summary>
+        /// <summary>Every fixture's frame at <paramref name="time"/> in sequence seconds, channel after channel.</summary>
         public float[] FramesAt(float time)
         {
             if (_frames.TryGetValue(time, out var cached))

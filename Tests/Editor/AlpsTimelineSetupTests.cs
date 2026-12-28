@@ -12,7 +12,7 @@ namespace AdzukiSoft.ALPS.Tests
 {
     /// <summary>
     /// Setting a show up from the container inspector: the Timeline asset, the director around
-    /// the container and a group of lighting tracks per container, bound and ready to play.
+    /// the container and a show whose sequence has a track per container, bound and ready to play.
     /// </summary>
     public class AlpsTimelineSetupTests
     {
@@ -24,7 +24,6 @@ namespace AdzukiSoft.ALPS.Tests
         public void OpenScene()
         {
             _hadFolders = AssetDatabase.IsValidFolder(AlpsTimelineSetup.ShowsFolder);
-            // Track names come from the language tables.
             _language = AlpsStrings.Language;
             AlpsStrings.Language = AlpsLanguage.English;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
@@ -103,10 +102,8 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.IsFalse(director.playOnAwake);
         }
 
-        private static string[] LayerNames => new[] { AlpsStrings.Tr("track.layer", 1), AlpsStrings.Tr("track.layer", 2), AlpsStrings.Tr("track.layer", 3) };
-
         [Test]
-        public void SetUp_GivesEachContainerATrackWithThreeLayers()
+        public void SetUp_GivesEachContainerATrackWithThreeLanes()
         {
             var top = Container("Setup Layers", null, 2);
             var left = Container("Left", top.gameObject, 2);
@@ -115,69 +112,53 @@ namespace AdzukiSoft.ALPS.Tests
             var director = SetUp(top);
             var timeline = (TimelineAsset)director.playableAsset;
 
-            // A container with others in it groups its track with theirs, as the Hierarchy nests them.
-            var topGroup = (GroupTrack)timeline.GetRootTracks().Single();
-            Assert.AreEqual("Setup Layers", topGroup.name);
-            var children = topGroup.GetChildTracks().ToList();
-            CollectionAssert.AreEqual(new[] { "Setup Layers", "Left" }, children.Select(t => t.name));
-            var topTrack = (AlpsLightingTrack)children[0];
-            var leftGroup = (GroupTrack)children[1];
-            var leftChildren = leftGroup.GetChildTracks().ToList();
-            CollectionAssert.AreEqual(new[] { "Left", "Deep" }, leftChildren.Select(t => t.name), "A container with nothing in it needs no group.");
+            var showTrack = (AlpsShowTrack)timeline.GetRootTracks().Single();
+            Assert.AreEqual(1, showTrack.GetClips().Count(), "The show is one clip.");
+            var sequence = showTrack.Sequence;
 
-            Assert.AreSame(top, director.GetGenericBinding(topTrack));
-            Assert.AreSame(left, director.GetGenericBinding(leftChildren[0]));
-            Assert.AreSame(deep, director.GetGenericBinding(leftChildren[1]));
-
-            CollectionAssert.AreEqual(LayerNames, topTrack.GetChildTracks().Select(t => t.name));
-            Assert.AreEqual(0, topTrack.GetClips().Count(), "The track itself waits below its layers.");
-            foreach (var layer in topTrack.GetChildTracks())
+            // In Hierarchy order, so a nested container comes later and covers the one it is in.
+            CollectionAssert.AreEqual(new AlpsTarget[] { top, left, deep }, sequence.tracks.Select(t => AlpsShowTrack.ResolveTarget(director, t)));
+            var lanes = new[] { AlpsEffectKind.Move, AlpsEffectKind.Color, AlpsEffectKind.Brightness };
+            foreach (var track in sequence.tracks)
             {
-                Assert.IsInstanceOf<AlpsLightingTrack>(layer);
-                Assert.AreSame(topTrack, ((AlpsLightingTrack)layer).RootTrack, "A layer plays on the track's container.");
-                Assert.AreEqual(1, layer.GetClips().Count(), "The top container's layers start with one clip each.");
+                CollectionAssert.AreEqual(lanes, track.lanes);
             }
 
-            foreach (var track in leftChildren)
-            {
-                CollectionAssert.AreEqual(LayerNames, track.GetChildTracks().Select(t => t.name));
-                Assert.IsTrue(track.GetChildTracks().All(layer => !layer.GetClips().Any()), "A nested container starts empty, so it does not cover the top one.");
-            }
+            Assert.AreEqual(3, sequence.NotesOn(sequence.tracks[0].id, AlpsEffectKind.Move).Count
+                + sequence.NotesOn(sequence.tracks[0].id, AlpsEffectKind.Color).Count
+                + sequence.NotesOn(sequence.tracks[0].id, AlpsEffectKind.Brightness).Count, "The top container's lanes start with one note each.");
+            Assert.IsTrue(sequence.notes.All(n => n.track == sequence.tracks[0].id), "A nested container starts empty, so it does not cover the top one.");
 
             var show = AlpsShowCompiler.Compile(director);
             CollectionAssert.IsEmpty(show.errors);
             CollectionAssert.IsEmpty(show.warnings);
             Assert.AreEqual(5, show.FixtureCount);
-            Assert.AreEqual(3, show.ClipCount);
+            Assert.AreEqual(3, show.NoteCount);
         }
 
         [Test]
-        public void SetUp_StartsWithAClipOfEachKind()
+        public void SetUp_StartsWithANoteOfEachKind()
         {
             var director = SetUp(Container("Setup Clips", null, 1));
-            var timeline = (TimelineAsset)director.playableAsset;
-            var track = (AlpsLightingTrack)timeline.GetRootTracks().Single();
-            var clips = track.GetChildTracks().Select(t => t.GetClips().Single()).ToList();
-            CollectionAssert.AreEqual(
-                new[] { AlpsStrings.Tr("effect.move.name"), AlpsStrings.Tr("effect.color.name"), AlpsStrings.Tr("effect.brightness.name") },
-                clips.Select(c => c.displayName));
+            var sequence = AlpsShowTrack.FindSequence(director);
+            var notes = sequence.notes;
+            CollectionAssert.AreEqual(new[] { AlpsEffectKind.Move, AlpsEffectKind.Color, AlpsEffectKind.Brightness }, notes.Select(n => n.kind));
 
-            AlpsClipEffectSet Data(int index) => ((AlpsLightingClip)clips[index].asset).data;
+            var move = notes[0];
+            Assert.AreEqual(AlpsMoveMotion.Swing, move.effect.moveMotion, "The heads sweep.");
+            Assert.AreEqual(AlpsTimelineSetup.StarterSwingBeats, move.repeat);
+            Assert.AreEqual(1, notes[1].effect.colors.Count);
+            Assert.AreEqual(100f, notes[2].effect.level.value);
 
-            var move = Data(0).effects.Single();
-            Assert.AreEqual(AlpsEffectKind.Move, move.kind);
-            Assert.IsTrue(move.tilt.isRange && move.pan.isRange, "The heads sweep.");
-            Assert.AreEqual(AlpsEffectKind.Color, Data(1).effects.Single().kind);
-            Assert.AreEqual(1, Data(1).effects.Single().colorStops.Count);
-            Assert.AreEqual(100f, Data(2).effects.Single().brightness.value);
-
-            foreach (var clip in clips)
+            foreach (var note in notes)
             {
-                Assert.AreEqual(0.0, clip.start);
-                Assert.AreEqual(AlpsTimelineSetup.StarterBeats * 60.0 / AlpsLightingTrack.DefaultBpm, clip.duration, 0.0001);
+                Assert.AreEqual(0f, note.start);
+                Assert.AreEqual(AlpsTimelineSetup.StarterBeats, note.length);
             }
 
-            Assert.AreSame(clips[2], AlpsTimelineSetup.FirstBrightnessClip(timeline), "The brightness clip is the one the window selects.");
+            var clip = AlpsShowTrack.FindClip(director);
+            Assert.AreEqual(0.0, clip.start);
+            Assert.AreEqual(AlpsTimelineSetup.StarterBeats * 60.0 / AlpsSequence.DefaultBpm, clip.duration, 0.0001, "The clip ends with the notes.");
         }
 
         [Test]
@@ -193,6 +174,95 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.IsTrue(show == null, "The director's object is gone.");
             Assert.AreSame(stage.transform, container.transform.parent, "The container is back where it was.");
             Assert.AreEqual(1, container.Fixtures().Count, "The fixture added before stays.");
+        }
+
+        // --- One way in ---
+
+        [Test]
+        public void EveryWayIn_LeadsToTheShowOfTheDirectorThatPlaysIt()
+        {
+            var top = Container("Way In", null, 2);
+            var nested = Container("Way In Nested", top.gameObject, 1);
+            var director = SetUp(top);
+            var setup = new AlpsContainerSetupRow(top);
+            Assert.AreEqual(AlpsContainerSetupStep.Open, setup.Step);
+            Assert.AreEqual(AlpsStrings.Tr("setup.openTimeline"), setup.Title);
+
+            // The Hierarchy's item finds the show from the director, a container it drives,
+            // a fixture in one, and nothing from an object no show drives.
+            Assert.AreSame(director, AlpsSequencerWindow.DirectorFor(director.gameObject));
+            Assert.AreSame(director, AlpsSequencerWindow.DirectorFor(top.gameObject));
+            Assert.AreSame(director, AlpsSequencerWindow.DirectorFor(nested.gameObject));
+            Assert.AreSame(director, AlpsSequencerWindow.DirectorFor(((Component)nested.Fixtures()[0]).gameObject));
+            Assert.IsNull(AlpsSequencerWindow.DirectorFor(new GameObject("Elsewhere")));
+
+            // The show clip's inspector finds the director too.
+            Assert.AreSame(director, AlpsShowClipEditor.DirectorOf(AlpsShowTrack.FindClipAsset(director)));
+        }
+
+        [Test]
+        public void AContainerOnlyOldTracksDrive_OffersToConvertThemInsteadOfASetup()
+        {
+            var container = Container("Old Show", null, 1);
+            var timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            var director = new GameObject("Old Director").AddComponent<PlayableDirector>();
+            director.playableAsset = timeline;
+            var old = timeline.CreateTrack<AlpsLightingTrack>(null, "Old Lights");
+            director.SetGenericBinding(old, container);
+            try
+            {
+                Assert.IsNull(AlpsTimelineSetup.FindDirector(container), "Old tracks are no show of the new kind.");
+                Assert.AreSame(director, AlpsTimelineSetup.FindOldDirector(container));
+                Assert.IsFalse(AlpsTimelineSetup.CanSetUp(container), "A second show beside the old one would light the same fixtures.");
+
+                var setup = new AlpsContainerSetupRow(container);
+                Assert.AreEqual(AlpsContainerSetupStep.Convert, setup.Step);
+                Assert.AreEqual(AlpsStrings.Tr("setup.convert"), setup.Title);
+            }
+            finally
+            {
+                Object.DestroyImmediate(timeline);
+            }
+        }
+
+        [Test]
+        public void OldTracksAndClips_ShowANoticeAndAreNoLongerOffered()
+        {
+            Assert.IsTrue(System.Attribute.IsDefined(typeof(AlpsLightingTrack), typeof(HideInMenuAttribute), false),
+                "Timeline's add menu leaves the old track out.");
+            Assert.IsFalse(System.Attribute.IsDefined(typeof(AlpsShowTrack), typeof(HideInMenuAttribute), false));
+            Assert.IsFalse(System.Attribute.IsDefined(typeof(AlpsClipProfile), typeof(CreateAssetMenuAttribute), false),
+                "The Project window makes no clip profiles any more.");
+
+            var timeline = ScriptableObject.CreateInstance<TimelineAsset>();
+            var profile = ScriptableObject.CreateInstance<AlpsClipProfile>();
+            var editors = new List<UnityEditor.Editor>();
+            try
+            {
+                var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Old Lights");
+                var clip = track.CreateClip<AlpsLightingClip>();
+                foreach (var (target, type) in new (Object, string)[]
+                         {
+                             (track, "AlpsLightingTrackEditor"),
+                             ((Object)clip.asset, "AlpsLightingClipEditor"),
+                             (profile, "AlpsClipProfileEditor"),
+                         })
+                {
+                    var editor = UnityEditor.Editor.CreateEditor(target);
+                    editors.Add(editor);
+                    Assert.AreEqual(type, editor.GetType().Name, $"{target.GetType().Name} shows the notice that it no longer plays.");
+                }
+            }
+            finally
+            {
+                foreach (var editor in editors)
+                {
+                    Object.DestroyImmediate(editor);
+                }
+
+                Object.DestroyImmediate(profile);
+                Object.DestroyImmediate(timeline);
+            }
         }
     }
 }

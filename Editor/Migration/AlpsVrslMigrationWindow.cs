@@ -10,8 +10,6 @@ namespace AdzukiSoft.ALPS.Editor
     /// </summary>
     public sealed class AlpsVrslMigrationWindow : EditorWindow
     {
-        private const int MenuPriority = 20;
-
         private static readonly string[] SourceKeys =
         {
             "migrate.source.alps", "migrate.source.dmx", "migrate.source.audioLink",
@@ -21,7 +19,7 @@ namespace AdzukiSoft.ALPS.Editor
         private List<AlpsVrslMigrationItem> _items = new List<AlpsVrslMigrationItem>();
         private Vector2 _scroll;
 
-        [MenuItem(AlpsMainMenu.Root + "Migrate VRSL Fixtures", false, MenuPriority)]
+        [MenuItem(AlpsMainMenu.Root + "Migrate VRSL Fixtures", false, AlpsMainMenu.MigrationPriority)]
         private static void Open()
         {
             var window = GetWindow<AlpsVrslMigrationWindow>(true);

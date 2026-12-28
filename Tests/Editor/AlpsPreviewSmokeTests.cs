@@ -43,6 +43,7 @@ namespace AdzukiSoft.ALPS.Tests
         public void Level3_PreviewDrivesTheVrslFixtures()
         {
             var context = OpenFreshScene();
+            var authored = context.Fixtures.Select(FixtureState.Capture).ToArray();
             var states = context.Sample(BaseTime);
             var frames = context.Frames();
             var diagnostics = string.Join("\n", states.Select(s => s.ToString()));
@@ -61,8 +62,13 @@ namespace AdzukiSoft.ALPS.Tests
                 Assert.AreEqual(Tint.g, Channel(AlpsShowLayout.FrameGreen), Tolerance);
                 Assert.AreEqual(Tint.b, Channel(AlpsShowLayout.FrameBlue), Tolerance);
                 Assert.AreEqual(ConeWidth, Channel(AlpsShowLayout.FrameConeWidth), Tolerance);
-                Assert.AreEqual(ConeLength, Channel(AlpsShowLayout.FrameConeLength), Tolerance);
+                var length = Mathf.InverseLerp(AlpsShowPlayer.VrslMinConeLength, AlpsShowPlayer.VrslMaxConeLength, authored[i].ConeLength) * AlpsShowPlayer.ModelConeLengthLimit;
+                Assert.AreEqual(length, Channel(AlpsShowLayout.FrameConeLength), Tolerance, "No note sets the cone's length, so it keeps the fixture's.");
                 Assert.AreEqual(Gobo, Channel(AlpsShowLayout.FrameGobo), Tolerance);
+
+                // VRSL takes the DMX setup in its property block; what the scene saves stays.
+                var fields = FixtureState.Capture(context.Fixtures[i]);
+                Assert.AreEqual(authored[i].ToString(), fields.ToString(), "The fixture's fields stay as they were authored.");
             }
         }
 
@@ -82,11 +88,13 @@ namespace AdzukiSoft.ALPS.Tests
         {
             var context = OpenFreshScene();
             var single = context.Fixtures[1].GetComponent<AlpsFixture>();
-            foreach (var track in context.Timeline.GetRootTracks().OfType<AlpsLightingTrack>())
+            var sequence = AlpsShowTrack.FindSequence(context.Director);
+            foreach (var track in sequence.tracks)
             {
-                context.Director.SetGenericBinding(track, single);
+                AlpsShowTrack.SetTarget(context.Director, sequence, track, single);
             }
 
+            AlpsPreviewDriver.MarkDirty();
             context.Director.RebuildGraph();
 
             var show = AlpsShowCompiler.Compile(context.Director);
@@ -101,39 +109,54 @@ namespace AdzukiSoft.ALPS.Tests
         }
 
         [Test]
-        public void Level3_ClipEditsReachThePreviewWithoutRebuildingTheGraph()
+        public void Level3_NoteEditsReachThePreviewWithoutRebuildingTheGraph()
         {
             var context = OpenFreshScene();
             context.Sample(BaseTime);
 
-            var clip = (AlpsLightingClip)context.Timeline.GetRootTracks().OfType<AlpsLightingTrack>().First().GetClips().First().asset;
-            var brightness = clip.data.effects.First(e => e.kind == AlpsEffectKind.Brightness);
-            brightness.brightness.value = 12f;
-            AlpsPreviewDriver.MarkDirty();
-
-            context.Sample(BaseTime);
-            Assert.AreEqual(12f, context.Frames()[AlpsShowLayout.FrameBrightness], Tolerance);
-        }
-
-        [Test]
-        public void Level3_ClipInEditsReachThePreviewWithoutRebuildingTheGraph()
-        {
-            var context = OpenFreshScene();
-            context.Sample(BaseTime);
-
-            // Timeline keeps the graph when only the Clip In changes, and nothing marks it dirty.
-            var clip = context.Timeline.GetRootTracks().OfType<AlpsLightingTrack>().First().GetClips().First();
-            clip.clipIn = 1.5;
+            var sequence = AlpsShowTrack.FindSequence(context.Director);
+            var note = sequence.notes.First(n => n.kind == AlpsEffectKind.Brightness && n.track == sequence.tracks[0].id);
+            var level = note.effect.level.value;
+            note.effect.level = new AlpsSpreadValue(12f);
             try
             {
+                // An edit only marks the show dirty, many times while dragging, and the next
+                // frame compiles it once.
+                for (var i = 0; i < 5; i++)
+                {
+                    AlpsPreviewDriver.MarkDirty();
+                }
+
                 context.Sample(BaseTime);
-                var show = AlpsPreviewDriver.GetShow(context.Director);
-                var clipIns = Enumerable.Range(0, show.ClipCount).Select(c => show.clips[c * AlpsShowLayout.ClipStride + AlpsShowLayout.ClipIn]);
-                CollectionAssert.Contains(clipIns, 1.5f, "The preview compiled the new Clip In.");
+                Assert.AreEqual(12f, context.Frames()[AlpsShowLayout.FrameBrightness], Tolerance);
             }
             finally
             {
-                clip.clipIn = 0.0;
+                note.effect.level = new AlpsSpreadValue(level);
+                AlpsPreviewDriver.MarkDirty();
+            }
+        }
+
+        [Test]
+        public void Level3_MovingTheShowClipMovesTheSequenceWithoutRebuildingTheGraph()
+        {
+            var context = OpenFreshScene();
+            context.Sample(AccentTime);
+            Assert.AreEqual(AccentBrightness, context.Frames()[AlpsShowLayout.FrameBrightness], Tolerance);
+
+            // Sequence time 0 is the clip's start, which the mixer reads every frame.
+            var clip = AlpsShowTrack.FindClip(context.Director);
+            clip.start = 0.5;
+            try
+            {
+                context.Sample(AccentTime);
+                Assert.AreEqual(BaseBrightness, context.Frames()[AlpsShowLayout.FrameBrightness], Tolerance, "The accent comes half a second later.");
+                context.Sample(AccentTime + 0.5f);
+                Assert.AreEqual(AccentBrightness, context.Frames()[AlpsShowLayout.FrameBrightness], Tolerance);
+            }
+            finally
+            {
+                clip.start = 0.0;
             }
         }
 
@@ -149,18 +172,15 @@ namespace AdzukiSoft.ALPS.Tests
             AnimationMode.StartAnimationMode(driver);
             try
             {
-                foreach (var track in context.Timeline.GetOutputTracks().OfType<AlpsLightingTrack>())
+                foreach (var track in context.Timeline.GetOutputTracks().OfType<AlpsShowTrack>())
                 {
                     track.GatherProperties(context.Director, collector);
                 }
 
-                foreach (var fixture in context.Fixtures)
-                {
-                    Assert.That(collector.Registered, Has.Some.EqualTo(((Component)fixture, "enableDMXChannels")));
-                    Assert.That(collector.Registered, Has.Some.EqualTo(((Component)fixture, "lightColorTint.b")));
-                }
-
-                Assert.AreEqual(1f, context.Sample(BaseTime)[0].Intensity, Tolerance, "The preview drives the fixtures.");
+                CollectionAssert.IsEmpty(collector.Registered, "The preview changes nothing the Timeline window has to put back.");
+                var drawn = context.Sample(BaseTime);
+                Assert.IsTrue(drawn[0].EnableDmx, "The preview drives the fixtures.");
+                Assert.AreEqual(1f, drawn[0].Intensity, Tolerance);
             }
             finally
             {
@@ -173,20 +193,38 @@ namespace AdzukiSoft.ALPS.Tests
         }
 
         [Test]
+        public void Level3_RebuiltGraphSetsTheSameFixturesUpAgain()
+        {
+            var context = OpenFreshScene();
+            context.Sample(BaseTime);
+
+            // The old graph goes away, which puts the fixtures back as they were authored (on
+            // channel 1 of their own universe), and the new one plays the very same fixtures.
+            context.Director.RebuildGraph();
+            var after = context.Sample(BaseTime);
+
+            Assert.Greater(after.Length, 1);
+            for (var i = 0; i < after.Length; i++)
+            {
+                Assert.IsTrue(after[i].EnableDmx, $"Fixture {i} reads the DMX grid again.\n{after[i]}");
+                Assert.AreEqual(13 * i + 1, after[i].DmxChannel, $"Fixture {i} reads its own row again.\n{after[i]}");
+            }
+        }
+
+        [Test]
         public void Level3_RebuiltGraphKeepsTheAuthoredDefaults()
         {
             var context = OpenFreshScene();
             var authored = context.Fixtures.Select(FixtureState.Capture).ToArray();
             context.Sample(BaseTime);
 
-            // Move the base clip away and rebuild, like a clip drag in the Timeline window.
-            var baseClip = context.Timeline.GetRootTracks().OfType<AlpsLightingTrack>().First().GetClips().First();
-            var start = baseClip.start;
-            var duration = baseClip.duration;
+            // Move the show clip away and rebuild, like a clip drag in the Timeline window, so
+            // the time is before the sequence starts.
+            var showClip = AlpsShowTrack.FindClip(context.Director);
+            var start = showClip.start;
             try
             {
-                baseClip.start = 1.0;
-                baseClip.duration = 1.0;
+                showClip.start = 1.0;
                 context.Director.RebuildGraph();
 
                 context.Sample(0.5f);
@@ -203,8 +241,7 @@ namespace AdzukiSoft.ALPS.Tests
             }
             finally
             {
-                baseClip.start = start;
-                baseClip.duration = duration;
+                showClip.start = start;
             }
         }
 
@@ -231,16 +268,19 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void Level3_ConeLengthScalesTheFixturesOwnMesh()
         {
+            // No note sets the cone's length, so it is the fixture's own: half the limit.
+            const float coneLength = AlpsShowPlayer.ModelConeLengthLimit / 2f;
             var context = OpenFreshScene();
             foreach (var fixture in context.Fixtures)
             {
                 fixture.maxConeLength = 1.5f;
+                fixture.coneLength = Mathf.Lerp(AlpsShowPlayer.VrslMinConeLength, AlpsShowPlayer.VrslMaxConeLength, 0.5f);
             }
 
             var states = context.Sample(BaseTime);
             var baseLength = 1.5f;
             Assert.AreEqual(baseLength, states[0].MaxConeLength, Tolerance, "The cone stretches from the mesh.");
-            Assert.AreEqual(AlpsShowPlayer.VrslMaxConeLength, states[0].ConeLength, Tolerance, "The fade along the cone is left open.");
+            Assert.AreEqual(Mathf.Abs(AlpsShowPlayer.VrslMaxConeLength - 10.5f), states[0].ConeLength, Tolerance, "The fade along the cone is left open.");
 
             // The fine pan channel stretches the mesh by 4 per unit on top of the base length.
             var grid = (RenderTexture)Shader.GetGlobalTexture("_Udon_DMXGridRenderTexture");
@@ -249,7 +289,7 @@ namespace AdzukiSoft.ALPS.Tests
             try
             {
                 var stretch = pixels.GetPixel(3, 1).r;
-                Assert.AreEqual((1.5f * ConeLength / AlpsShowPlayer.ModelConeLengthLimit - baseLength) / 4f, stretch, Tolerance,
+                Assert.AreEqual((1.5f * coneLength / AlpsShowPlayer.ModelConeLengthLimit - baseLength) / 4f, stretch, Tolerance,
                     "A cone half the limit long is half its mesh.");
             }
             finally
@@ -270,6 +310,7 @@ namespace AdzukiSoft.ALPS.Tests
                 Assert.AreEqual(authored[i].Pan, restored.Pan, Tolerance, diagnostics);
                 Assert.AreEqual(authored[i].Color, restored.Color, diagnostics);
                 Assert.AreEqual(authored[i].Gobo, restored.Gobo, diagnostics);
+                Assert.IsTrue(DrawnState.IsAsAuthored(context.Fixtures[i], out var drawn), "VRSL draws it as authored again.\n" + drawn);
             }
         }
 
@@ -459,6 +500,40 @@ namespace AdzukiSoft.ALPS.Tests
             }
             finally
             {
+                if (AssetDatabase.IsValidFolder(AlpsShowSetup.GeneratedFolder))
+                {
+                    AssetDatabase.DeleteAsset(AlpsShowSetup.GeneratedFolder);
+                }
+            }
+        }
+
+        [Test]
+        public void Level4_TheAppliedSceneReachesNothingOfTheAuthoringTimelines()
+        {
+            // A director keeps the bindings of every timeline it played, keyed by their tracks,
+            // and a scene that names a track takes its timeline into the world with it: the
+            // show clip, the sequence, the reference audio and the old lighting clips.
+            var context = OpenFreshScene();
+            var converted = UseConvertedCopy(context, out var audio);
+            var errors = new List<string>();
+            try
+            {
+                Assert.IsTrue(AlpsShowApplier.Apply(context.Director.gameObject.scene, true, errors), string.Join("\n", errors));
+                var build = context.Director.playableAsset as TimelineAsset;
+                Assert.IsFalse(AlpsBuildTimeline.HasAlpsTracks(build));
+                var buildActivation = build.GetRootTracks().OfType<ActivationTrack>().Single();
+                Assert.NotNull(context.Director.GetGenericBinding(buildActivation), "The build timeline keeps its bindings.");
+
+                var roots = context.Director.gameObject.scene.GetRootGameObjects();
+                var reached = EditorUtility.CollectDependencies(roots);
+                var authoring = reached.Where(o => o is AlpsShowClip || o is AlpsShowTrack || o is AlpsLightingTrack || o is AlpsLightingClip
+                    || o == audio || o == context.Timeline || o == converted
+                    || (o is TimelineAsset timeline && AlpsBuildTimeline.HasAlpsTracks(timeline))).ToList();
+                CollectionAssert.IsEmpty(authoring.Select(o => $"{o.GetType().Name} {o.name}"), "Nothing of the authoring timelines is in the scene.");
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(ConvertedTimelinePath);
                 if (AssetDatabase.IsValidFolder(AlpsShowSetup.GeneratedFolder))
                 {
                     AssetDatabase.DeleteAsset(AlpsShowSetup.GeneratedFolder);

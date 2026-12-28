@@ -212,7 +212,12 @@ namespace AdzukiSoft.ALPS.Editor
             icon.pickingMode = PickingMode.Position;
             icon.RegisterCallback<PointerDownEvent>(evt =>
             {
-                onClick();
+                // Only the left button acts, so a right click on the trash deletes nothing.
+                if (evt.button == 0)
+                {
+                    onClick();
+                }
+
                 evt.StopPropagation();
             });
             return icon;

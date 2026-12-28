@@ -36,6 +36,7 @@ namespace AdzukiSoft.ALPS.Editor
             var errors = new List<string>();
             var warnings = new List<string>();
             var hasShow = false;
+            var generated = new HashSet<UnityEngine.Timeline.TimelineAsset>();
             for (var i = 0; i < SceneManager.sceneCount; i++)
             {
                 var scene = SceneManager.GetSceneAt(i);
@@ -48,7 +49,14 @@ namespace AdzukiSoft.ALPS.Editor
                 foreach (var director in AlpsShowApplier.FindShowDirectors(scene))
                 {
                     hasShow = true;
-                    AlpsBuildTimeline.Generate((UnityEngine.Timeline.TimelineAsset)director.playableAsset, AlpsShowCompiler.Compile(director), errors);
+
+                    // Directors sharing a timeline share its build copy, made for the first of
+                    // them, as play mode makes it; the others are checked against it when applied.
+                    var timeline = (UnityEngine.Timeline.TimelineAsset)director.playableAsset;
+                    if (generated.Add(timeline))
+                    {
+                        AlpsBuildTimeline.Generate(timeline, AlpsShowCompiler.Compile(director), errors);
+                    }
                 }
             }
 

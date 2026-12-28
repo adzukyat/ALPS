@@ -181,16 +181,18 @@ namespace AdzukiSoft.ALPS.Tests
             Assert.NotNull(light, "The mirror ball has no light.");
 
             var timeline = Keep(ScriptableObject.CreateInstance<TimelineAsset>());
-            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Ball");
-            AddClip(track, 0f, 20f, 100f, true);
-            AddClip(track, 20f, 40f, 50f, true);
-            AddClip(track, 40f, 200f, 100f, false);
-
             director = new GameObject("Director").AddComponent<PlayableDirector>();
             director.playOnAwake = false;
             director.timeUpdateMode = DirectorUpdateMode.Manual;
             director.playableAsset = timeline;
-            director.SetGenericBinding(track, container.GetComponent<AlpsContainer>());
+
+            // At 60 bpm a beat is a second.
+            var sequence = AlpsTestShows.AddShow(timeline);
+            var track = AlpsTestShows.Bind(director, sequence, container.GetComponent<AlpsContainer>());
+            AddNotes(sequence, track, 0f, 20f, 100f, true);
+            AddNotes(sequence, track, 20f, 40f, 50f, true);
+            AddNotes(sequence, track, 40f, 200f, 100f, false);
+            AlpsTestShows.Fit(timeline);
             director.RebuildGraph();
 
             camera = new GameObject("Camera").AddComponent<Camera>();
@@ -206,23 +208,17 @@ namespace AdzukiSoft.ALPS.Tests
             return light;
         }
 
-        /// <summary>A white clip at <paramref name="level"/>, whose gobo effect, if <paramref name="still"/>, holds the ball still.</summary>
-        private static void AddClip(TrackAsset track, float start, float end, float level, bool still)
+        /// <summary>White notes at <paramref name="level"/>, with a gobo note that, if <paramref name="still"/>, holds the ball still.</summary>
+        private static void AddNotes(AlpsSequence sequence, AlpsSequenceTrack track, float start, float end, float level, bool still)
         {
-            var clip = track.CreateClip<AlpsLightingClip>();
-            clip.start = start;
-            clip.duration = end - start;
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Color.white));
-            set.Add(AlpsEffectKind.Brightness).brightness.value = level;
+            AlpsTestShows.Color(sequence, Color.white, start, end - start, track);
+            AlpsTestShows.Brightness(sequence, level, start, end - start, track);
             if (still)
             {
-                var gobo = set.Add(AlpsEffectKind.Gobo);
-                gobo.goboStops.Add(new AlpsGoboStop(1));
+                var gobo = AlpsTestShows.Note(sequence, AlpsEffectKind.Gobo, start, end - start, track).effect;
+                gobo.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(1) };
                 gobo.goboRotationBeats = 0f;
             }
-
-            ((AlpsLightingClip)clip.asset).data = set;
         }
 
         private T Keep<T>(T created) where T : Object

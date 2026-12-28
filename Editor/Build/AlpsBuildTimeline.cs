@@ -8,7 +8,9 @@ namespace AdzukiSoft.ALPS.Editor
 {
     /// <summary>
     /// The timeline a built world plays: a copy of the authoring timeline with the ALPS
-    /// tracks removed, since the Udon player takes their place. Every other track stays
+    /// tracks removed, since the Udon player takes their place. That is the show track, whose
+    /// clip holds the sequence with its reference audio, which must never reach a world, and
+    /// any old lighting track, which plays nothing any more. Every other track stays
     /// exactly as authored and keeps its director binding. Animation Tracks that switch the
     /// gobo projection (<see cref="AlpsProjectionTracks"/>) are added after them.
     /// </summary>
@@ -16,9 +18,16 @@ namespace AdzukiSoft.ALPS.Editor
     {
         public const string Folder = AlpsShowSetup.GeneratedFolder + "/Generated";
 
+        /// <summary>Whether <paramref name="timeline"/> holds an ALPS show track or an old lighting track.</summary>
         public static bool HasAlpsTracks(TimelineAsset timeline)
         {
-            return AlpsShowCompiler.CollectTracks(timeline).Count > 0;
+            return AlpsShowTrack.FindAll(timeline).Count > 0 || AlpsShowCompiler.CollectTracks(timeline).Count > 0;
+        }
+
+        /// <summary>The tracks a build removes: the show track and the old lighting tracks.</summary>
+        public static bool IsAlpsTrack(TrackAsset track)
+        {
+            return track is AlpsShowTrack || track is AlpsLightingTrack;
         }
 
         /// <summary>
@@ -100,7 +109,7 @@ namespace AdzukiSoft.ALPS.Editor
 
         private static void RemoveAlpsTracks(TimelineAsset timeline, TrackAsset track)
         {
-            if (track is AlpsLightingTrack)
+            if (IsAlpsTrack(track))
             {
                 timeline.DeleteTrack(track);
                 return;
@@ -134,6 +143,45 @@ namespace AdzukiSoft.ALPS.Editor
         {
             var bindings = ReadBindings(director, FlattenWithoutAlps(source));
             WriteBindings(director, FlattenWithoutAlps(build), bindings);
+        }
+
+        /// <summary>
+        /// Drops every binding <paramref name="director"/> keeps for a track of a timeline that
+        /// holds ALPS tracks, and every binding whose track is gone. A director keeps the
+        /// bindings of the timelines it played before, keyed by their tracks, and a scene that
+        /// names a track takes the track's timeline into a build with it: the show clip, its
+        /// sequence, the reference audio and any old lighting clips. Run after the bindings were
+        /// carried over to the build timelines. Returns how many were dropped.
+        /// </summary>
+        public static int ForgetAuthoringBindings(PlayableDirector director)
+        {
+            var serialized = new SerializedObject(director);
+            var bindings = serialized.FindProperty("m_SceneBindings");
+            if (bindings == null || !bindings.isArray)
+            {
+                return 0;
+            }
+
+            var dropped = 0;
+            for (var i = bindings.arraySize - 1; i >= 0; i--)
+            {
+                var key = bindings.GetArrayElementAtIndex(i).FindPropertyRelative("key");
+                var track = key != null ? key.objectReferenceValue : null;
+                var authoring = track == null
+                    || (track is TrackAsset asset && (IsAlpsTrack(asset) || HasAlpsTracks(asset.timelineAsset)));
+                if (authoring)
+                {
+                    bindings.DeleteArrayElementAtIndex(i);
+                    dropped++;
+                }
+            }
+
+            if (dropped > 0)
+            {
+                serialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            return dropped;
         }
 
         private static List<Object> ReadBindings(PlayableDirector director, List<TrackAsset> tracks)
@@ -172,7 +220,7 @@ namespace AdzukiSoft.ALPS.Editor
 
         private static void Flatten(TrackAsset track, List<TrackAsset> result)
         {
-            if (track is AlpsLightingTrack)
+            if (IsAlpsTrack(track))
             {
                 return;
             }

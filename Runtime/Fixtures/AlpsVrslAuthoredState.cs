@@ -1,38 +1,21 @@
 using UnityEngine;
-using UnityEngine.Timeline;
 using AdzukiSoft.ALPS.Vrsl;
 
 namespace AdzukiSoft.ALPS
 {
     /// <summary>
-    /// What <see cref="AlpsShowPlayer.ConfigureVRSLDmx"/> changes on a VRSL fixture, kept while
-    /// the preview has it in DMX mode so it can be put back the way it was authored.
+    /// What <see cref="AlpsShowPlayer.ConfigureVRSLDmx"/> changes on a VRSL fixture, kept around
+    /// the preview's DMX setup (<see cref="ConfigurePreview"/>). VRSL draws a fixture from the
+    /// property block its script builds from these fields, so the preview writes them, has the
+    /// block built and puts them straight back: the block holds the DMX setup while every field
+    /// a scene saves stays as it was authored. So nothing needs registering with the Timeline
+    /// window's animation mode, where every field costs about a quarter of a millisecond each
+    /// time Timeline rebuilds its graph (seconds on a rig of a few hundred fixtures), and
+    /// building the block again from the fields (<see cref="RestorePreview"/>) is all it takes
+    /// to put a fixture back.
     /// </summary>
     public sealed class AlpsVrslAuthoredState
     {
-        /// <summary>Every field <see cref="AlpsShowPlayer.ConfigureVRSLDmx"/> writes.</summary>
-        private static readonly string[] Properties =
-        {
-            "enableDMXChannels",
-            "enableStrobe",
-            "enableFineChannels",
-            "enableAutoSpin",
-            "dmxChannel",
-            "dmxUniverse",
-            "nineUniverseMode",
-            "useLegacySectorMode",
-            "singleChannelMode",
-            "panOffsetBlueGreen",
-            "tiltOffsetBlue",
-            "globalIntensity",
-            "lightColorTint.r",
-            "lightColorTint.g",
-            "lightColorTint.b",
-            "lightColorTint.a",
-            "coneLength",
-            "maxConeLength",
-        };
-
         private bool _dmx;
         private bool _strobe;
         private bool _autoSpin;
@@ -49,12 +32,26 @@ namespace AdzukiSoft.ALPS
         private float _coneLength;
         private float _maxConeLength;
 
-        /// <summary>True from <see cref="Capture"/> until <see cref="Clear"/>.</summary>
-        public bool Has { get; private set; }
-
-        public void Capture(VRStageLighting_DMX_Static fixture)
+        /// <summary>
+        /// Readies <paramref name="fixture"/> for the preview on DMX grid row <paramref name="row"/>:
+        /// its property block takes the DMX setup, and its fields stay as they are.
+        /// </summary>
+        public static void ConfigurePreview(VRStageLighting_DMX_Static fixture, int row, float baseConeLength)
         {
-            Has = true;
+            var authored = new AlpsVrslAuthoredState();
+            authored.Capture(fixture);
+            AlpsShowPlayer.ConfigureVRSLDmx(fixture, row, baseConeLength);
+            authored.Restore(fixture);
+        }
+
+        /// <summary>Puts <paramref name="fixture"/> back as it was authored: its property block built again from its fields.</summary>
+        public static void RestorePreview(VRStageLighting_DMX_Static fixture)
+        {
+            fixture._UpdateInstancedProperties();
+        }
+
+        private void Capture(VRStageLighting_DMX_Static fixture)
+        {
             _dmx = fixture.enableDMXChannels;
             _strobe = fixture.enableStrobe;
             _autoSpin = fixture.enableAutoSpin;
@@ -72,14 +69,9 @@ namespace AdzukiSoft.ALPS
             _maxConeLength = fixture.maxConeLength;
         }
 
-        /// <summary>Puts the captured fields back. Does nothing before <see cref="Capture"/>.</summary>
-        public void Restore(VRStageLighting_DMX_Static fixture)
+        /// <summary>Puts the captured fields back, leaving the property block as it is.</summary>
+        private void Restore(VRStageLighting_DMX_Static fixture)
         {
-            if (!Has)
-            {
-                return;
-            }
-
             fixture.enableDMXChannels = _dmx;
             fixture.enableStrobe = _strobe;
             fixture.enableAutoSpin = _autoSpin;
@@ -95,24 +87,6 @@ namespace AdzukiSoft.ALPS
             fixture.lightColorTint = _tint;
             fixture.coneLength = _coneLength;
             fixture.maxConeLength = _maxConeLength;
-            fixture._UpdateInstancedProperties();
-        }
-
-        public void Clear()
-        {
-            Has = false;
-        }
-
-        /// <summary>
-        /// Registers the fields with the Timeline window, which reverts them when it stops
-        /// previewing, so the scene is not dirtied.
-        /// </summary>
-        public static void Gather(IPropertyCollector driver, VRStageLighting_DMX_Static fixture)
-        {
-            foreach (var property in Properties)
-            {
-                driver.AddFromName(fixture, property);
-            }
         }
     }
 }

@@ -17,7 +17,6 @@
        not only by its border. Frames inside it step back down. */
     --alps-panel-bg: #404040;
     --alps-header-bg: #4a4a4a;
-    --alps-sub-bg: #3b3b3b;
     --alps-nested-bg: #363636;
     --alps-well-bg: #1f1f1f;
     --alps-control-bg: #585858;
@@ -114,11 +113,6 @@
     margin-bottom: 0;
 }
 
-.alps-root .alps-sub > * {
-    margin-bottom: 7px;
-    flex-shrink: 0;
-}
-
 /* ---------------------------------------------------------------- rows */
 
 .alps-row {
@@ -144,10 +138,6 @@
     flex-shrink: 0;
     color: var(--alps-text-label);
     margin-right: var(--alps-row-gap);
-}
-
-.alps-row--sub .alps-row__label {
-    color: var(--alps-text-sub);
 }
 
 .alps-row__hint {
@@ -513,11 +503,6 @@
     border-radius: 5px;
 }
 
-/* The fade slider's two tracks stay apart by more than their overhanging thumbs. */
-.alps-root .alps-fade__out {
-    margin-left: 18px;
-}
-
 /*
  * A parameter row is [ slider ][ R ][ S ]. The slider must take the space left after
  * the flags, so its base size is zero and it grows. With flex-basis auto its content
@@ -542,21 +527,6 @@
 .alps-root .alps-animatable__row > .unity-base-field,
 .alps-root .alps-animatable__spreads > .unity-base-field {
     margin-bottom: 0;
-}
-
-/* With R and S both on, two spread sliders stack in the row and the flags stay beside the upper one. */
-.alps-animatable__row.alps-animatable__row--stacked {
-    align-items: flex-start;
-}
-
-/* 6px keeps the gap between the stacked sliders now that the upper one has no bottom margin. */
-.alps-root .alps-animatable__spreads > .alps-animatable__spread-end {
-    margin-top: 6px;
-}
-
-/* The lower spread slider keeps the label column so its track lines up, but shows no label. */
-.alps-root .alps-animatable__spread-end .unity-base-field__label {
-    visibility: hidden;
 }
 
 /* --------------------------------------------------------------- stepper */
@@ -619,140 +589,6 @@
     margin: 0;
 }
 
-/* ---------------------------------------------------------- easing grid */
-
-.alps-root .alps-easegrid__input {
-    flex-basis: 0;
-    flex-grow: 1;
-    min-width: 0;
-    flex-direction: row;
-    flex-wrap: wrap;
-}
-
-.alps-easegrid__tile {
-    width: 36px;
-    height: 30px;
-    background-color: var(--alps-tile-bg);
-    border-width: 1px;
-    border-color: var(--alps-line-tile);
-    border-radius: 4px;
-    margin: 0 3px 3px 0;
-    align-items: center;
-    justify-content: center;
-}
-
-.alps-easegrid__tile--selected {
-    background-color: var(--alps-accent-tile);
-    border-width: 2px;
-    border-color: var(--alps-accent-soft);
-}
-
-.alps-easegrid__curve {
-    width: 24px;
-    height: 18px;
-}
-
-/* Each side holds a cluster of its heading over its tiles, the heading centred on them.
-   Folded, the cluster leans against the dotted line between the sides, which runs up
-   between the two headings, and keeps its few tiles on one row, shrinking them in a
-   narrow inspector rather than wrapping. Opened, it fills its side and wraps there.
-   The tiles split a 2px gap evenly here so a heading centres on what it heads, and the
-   line between the sides stays thin, so four tiles a side fit the narrowest card. */
-.alps-easepicker__body {
-    flex-grow: 1;
-    flex-basis: 0;
-    min-width: 0;
-}
-
-.alps-easepicker__sides {
-    flex-direction: row;
-}
-
-.alps-easepicker__side {
-    flex-grow: 1;
-    flex-basis: 0;
-    min-width: 0;
-}
-
-.alps-easepicker__side--rise {
-    align-items: flex-end;
-}
-
-.alps-easepicker__side--fall {
-    align-items: flex-start;
-}
-
-.alps-easepicker__side--unused {
-    opacity: 0.35;
-}
-
-.alps-easepicker__cluster {
-    align-items: center;
-    min-width: 0;
-    max-width: 100%;
-}
-
-.alps-root .alps-easepicker__heading {
-    padding: 3px 0 0 0;
-    margin: 0 0 4px 0;
-    -unity-text-align: middle-center;
-}
-
-.alps-easepicker__divider {
-    width: 5px;
-    flex-shrink: 0;
-    color: #5a5a5a;
-}
-
-.alps-root .alps-easepicker .alps-easegrid__tile {
-    margin: 0 1px 2px 1px;
-}
-
-.alps-root .alps-easepicker--collapsed .alps-easepicker__grid {
-    max-width: 100%;
-    min-width: 0;
-    flex-shrink: 1;
-}
-
-.alps-root .alps-easepicker--collapsed .alps-easegrid__input {
-    flex-grow: 0;
-    flex-shrink: 1;
-    flex-basis: auto;
-    min-width: 0;
-    flex-wrap: nowrap;
-}
-
-.alps-root .alps-easepicker--collapsed .alps-easegrid__tile {
-    flex-shrink: 1;
-    min-width: 26px;
-}
-
-.alps-root .alps-easepicker--expanded .alps-easepicker__cluster,
-.alps-root .alps-easepicker--expanded .alps-easepicker__grid {
-    align-self: stretch;
-}
-
-.alps-root .alps-easepicker--expanded .alps-easegrid__input {
-    justify-content: center;
-}
-
-.alps-root .alps-easepicker__more {
-    align-self: center;
-    color: var(--alps-text-hint);
-    padding: 0 4px 0 4px;
-    margin: 1px 0 0 0;
-}
-
-/* -------------------------------------------------------- graph preview */
-
-.alps-graph {
-    height: 46px;
-    background-color: var(--alps-well-bg);
-    border-width: 1px;
-    border-color: var(--alps-line-tile);
-    border-radius: 2px;
-}
-
 /* ------------------------------------------------------ distribution bar
  *
  * One wave cycle in a well like the graph's, with its three corners as thumbs, and the
@@ -760,50 +596,6 @@
  * (thumb half plus one), and the legend is inset by the same 7px so its percentages line
  * up with the parts above them.
  */
-
-.alps-root .alps-shares__input {
-    flex-direction: column;
-    align-items: stretch;
-}
-
-/* Centres the label on the well rather than on the whole two-line field. */
-.alps-root .alps-shares.alps-row--top .unity-base-field__label {
-    padding-top: 7px;
-}
-
-.alps-shares__well {
-    height: 30px;
-    background-color: var(--alps-well-bg);
-    border-width: 1px;
-    border-color: var(--alps-line-tile);
-    border-radius: 2px;
-}
-
-.alps-shares__thumb {
-    position: absolute;
-    width: 10px;
-    height: 10px;
-    margin-left: -5px;
-    margin-top: -5px;
-    background-color: #999999;
-    border-radius: 5px;
-}
-
-.alps-shares__legend {
-    height: 14px;
-    margin: 2px 7px 0 7px;
-}
-
-.alps-shares__share {
-    position: absolute;
-    top: 0;
-    height: 14px;
-    margin: 0;
-    padding: 0;
-    font-size: 11px;
-    color: var(--alps-text-hint);
-    -unity-text-align: middle-center;
-}
 
 /* ------------------------------------------------------------- palettes */
 
@@ -932,16 +724,6 @@
     margin-top: 18px;
 }
 
-/* Shared settings nothing on the clip follows yet. */
-.alps-phase--unused {
-    opacity: 0.4;
-}
-
-/* A parameter's own motion hangs right under its effect's card. */
-.alps-root .alps-card--motion {
-    margin-top: 2px;
-}
-
 .alps-card__header {
     background-color: var(--alps-header-bg);
     padding: 6px 8px 5px 8px;
@@ -1023,67 +805,6 @@
     height: 15px;
     margin-left: 8px;
     opacity: 0.7;
-}
-
-/* ------------------------------------------------------- nested panels */
-
-.alps-sub {
-    background-color: var(--alps-sub-bg);
-    border-radius: 4px;
-    border-width: 1px;
-    border-color: var(--alps-line);
-    /* No bottom margin: frames end their parent, and a flow parent sets its own spacing. */
-    margin: 10px 0 0 8px;
-    padding: 7px 9px 0 9px;
-}
-
-/*
- * A frame title set into the top border, like ┌ レンジ ┐. The legend is 16px tall and
- * centred on the 1px border, and the frame pads its top so the first row clears it.
- */
-.alps-root .alps-sub.alps-sub--legend {
-    padding-top: 14px;
-}
-
-.alps-root .alps-sub > .alps-sub__legend {
-    position: absolute;
-    top: -9px;
-    left: 7px;
-    height: 16px;
-    margin: 0;
-}
-
-.alps-sub__legend-outside {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 0;
-    height: 9px;
-    background-color: var(--alps-panel-bg);
-}
-
-.alps-sub__legend-inside {
-    position: absolute;
-    left: 0;
-    right: 0;
-    top: 9px;
-    bottom: 0;
-    background-color: var(--alps-sub-bg);
-}
-
-.alps-root .alps-sub__title {
-    height: 16px;
-    padding: 0 4px;
-    margin: 0;
-    -unity-text-align: middle-left;
-    -unity-font-style: bold;
-    color: var(--alps-text-sub);
-}
-
-.alps-sub .unity-base-field__label,
-.alps-sub .alps-row__label {
-    color: var(--alps-text-sub);
-    -unity-font-style: normal;
 }
 
 /* ------------------------------------------------------ add effect list */
@@ -1172,10 +893,6 @@
     border-radius: 3px;
 }
 
-.alps-add__item--last-in-row {
-    margin-right: 0;
-}
-
 .alps-add__thumb {
     width: 100%;
     height: 26px;
@@ -1210,42 +927,6 @@
 
 /* ------------------------------------------------------------- foldout */
 
-.alps-plainfold {
-    background-color: var(--alps-header-bg);
-    border-width: 1px;
-    border-color: var(--alps-line);
-    border-radius: 5px;
-    padding: 5px 8px 5px 8px;
-    margin-top: 18px;
-    flex-direction: row;
-    align-items: center;
-}
-
-
-.alps-root .alps-profile {
-    margin-top: 7px;
-    padding: 8px 11px 8px 11px;
-    background-color: var(--alps-nested-bg);
-    border-width: 1px;
-    border-color: var(--alps-line);
-    border-radius: 5px;
-}
-
-.alps-profile__buttons {
-    flex-direction: row;
-    margin-top: 6px;
-}
-
-.alps-root .alps-profile__button {
-    flex-grow: 1;
-    flex-basis: 0;
-    margin: 0 4px 0 0;
-}
-
-.alps-root .alps-profile__button--last {
-    margin-right: 0;
-}
-
 /* Shown above everything while several clips are edited together. */
 .alps-root .alps-multi-notice {
     margin: 0 0 8px 0;
@@ -1260,10 +941,6 @@
 }
 
 .alps-root .alps-slider__track--mixed .alps-slider__thumb {
-    opacity: 0.45;
-}
-
-.alps-root .alps-shares__well--mixed {
     opacity: 0.45;
 }
 
@@ -1294,8 +971,7 @@
  * Otherwise hovering a selected segment would grey it out.
  */
 
-.alps-card__header:hover,
-.alps-plainfold:hover {
+.alps-card__header:hover {
     background-color: #535353;
 }
 
@@ -1340,20 +1016,6 @@
     border-color: var(--alps-hover-line);
 }
 
-.alps-root .alps-easepicker__more:hover {
-    color: var(--alps-text-label);
-}
-
-.alps-easegrid__tile:hover {
-    background-color: #333333;
-    border-color: var(--alps-hover-line);
-}
-
-.alps-root .alps-easegrid__tile--selected:hover {
-    background-color: #4d6986;
-    border-color: var(--alps-accent-soft);
-}
-
 .alps-swatch:hover {
     border-color: var(--alps-hover-line);
 }
@@ -1381,9 +1043,5 @@
 }
 
 .alps-slider__track:hover .alps-slider__thumb {
-    background-color: #b4b4b4;
-}
-
-.alps-shares__well:hover .alps-shares__thumb {
     background-color: #b4b4b4;
 }

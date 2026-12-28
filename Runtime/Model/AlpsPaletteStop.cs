@@ -9,13 +9,18 @@ namespace AdzukiSoft.ALPS
     {
         public bool isGradient;
         public Color color = Color.white;
-        public Gradient gradient = new Gradient();
+        // Made in the constructors rather than here, so a copy makes one gradient, not two.
+        public Gradient gradient;
 
-        public AlpsColorStop() { }
+        public AlpsColorStop()
+        {
+            gradient = new Gradient();
+        }
 
         public AlpsColorStop(Color color)
         {
             this.color = color;
+            gradient = new Gradient();
         }
 
         public AlpsColorStop(AlpsColorStop other)

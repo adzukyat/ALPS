@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.Timeline;
 
 namespace AdzukiSoft.ALPS
 {
@@ -25,10 +24,6 @@ namespace AdzukiSoft.ALPS
         public override void CaptureDefault(float[] frame, int offset)
         {
             AlpsShowPlayer.WriteNeutralFrame(frame, offset);
-        }
-
-        public override void GatherPreviewProperties(IPropertyCollector driver)
-        {
         }
     }
 }

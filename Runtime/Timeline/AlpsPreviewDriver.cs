@@ -1,18 +1,30 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.Playables;
+using UnityEngine.Timeline;
 
 namespace AdzukiSoft.ALPS
 {
     /// <summary>
-    /// Plays a director's ALPS tracks on the scene fixtures while the timeline is evaluated
+    /// Plays a director's ALPS show on the scene fixtures while the timeline is evaluated
     /// outside VRChat, which is editor preview and play mode without an applied show.
     ///
-    /// The whole director compiles into one <see cref="AlpsCompiledShow"/> and is evaluated
-    /// on the GPU into VRSL's DMX grid, by the same shaders and passes the Udon player uses.
-    /// Fixture state from before the preview is captured once and restored when the graph
-    /// goes away. The preview holds no users, so a head set to track one keeps the angle
-    /// the layers below give it.
+    /// The show track's sequence compiles into one <see cref="AlpsCompiledShow"/> and is
+    /// evaluated on the GPU into VRSL's DMX grid, by the same shaders and passes the Udon player
+    /// uses. Fixture state from before the preview is captured once and restored when the graph
+    /// goes away. The preview holds no users, so a head set to track one keeps the pose the
+    /// tracks above it give it.
+    ///
+    /// An edit only marks the show dirty (<see cref="MarkDirty"/>); it is compiled again the
+    /// next time a frame is evaluated, so many edits between two frames cost one compile. A
+    /// compile that keeps the same fixtures only uploads the new show data, keeping the
+    /// materials, the targets and the fixtures' DMX setup.
+    ///
+    /// Timeline rebuilds the graph on most edits of the Timeline, mostly of its other tracks,
+    /// and the old graph goes before the new one starts. The old one puts the fixtures back
+    /// (<see cref="Release"/>), which only builds their property blocks again, and the new one
+    /// keeps the compile, the GPU objects and the uploaded data when what the show is compiled
+    /// from did not change (<see cref="GraphRebuilt"/>), so it only sets the fixtures up again.
     /// </summary>
     public static class AlpsPreviewDriver
     {
@@ -21,13 +33,25 @@ namespace AdzukiSoft.ALPS
             public int users;
             public int revision = -1;
             public bool stale = true;
+            /// <summary>The graph was rebuilt since the last compile, which is kept if <see cref="inputs"/> still hold.</summary>
+            public bool recheck;
+            /// <summary>Whether <see cref="gpuFixtures"/> are set up for this preview now, which <see cref="Release"/> undoes.</summary>
+            public bool configured;
+            /// <summary>What the compile was made from.</summary>
+            public Inputs inputs;
             public ulong lastFrameId = ulong.MaxValue;
             public float lastTime = float.NaN;
             public AlpsCompiledShow show;
             public float[] defaults = new float[0];
+            /// <summary>The fixtures the GPU objects were set up for, and their rows and DMX info.</summary>
+            public readonly List<AlpsFixture> gpuFixtures = new List<AlpsFixture>();
+            public int[] rows = new int[0];
+            public float[] info = new float[0];
             /// <summary>Whether the last frame hid a projection, so an edit that clears every switch shows them again.</summary>
             public bool projectionSwitched;
             public readonly Dictionary<AlpsFixture, float[]> captured = new Dictionary<AlpsFixture, float[]>();
+            /// <summary>The fixtures of the last show that did not fit VRSL's grid, which was warned about once.</summary>
+            public readonly List<AlpsFixture> warnedNotFitting = new List<AlpsFixture>();
 
             public Texture2D gpuData;
             public Material gpuFramesMaterial;
@@ -40,24 +64,163 @@ namespace AdzukiSoft.ALPS
             public RenderTexture gpuPenlight;
         }
 
+        /// <summary>
+        /// What a compile reads besides the fixtures' own settings: the Timeline's show track,
+        /// its clip and sequence, and each sequence track's target and fixtures, as the director
+        /// resolves them. An edit of the sequence marks the preview dirty (<see cref="MarkDirty"/>,
+        /// which an undo does through the clip's OnValidate), so the sequence is told by its
+        /// object and its sizes, not compared field by field, which on a large show costs as
+        /// much as compiling it.
+        /// </summary>
+        private sealed class Inputs
+        {
+            private Object _timeline;
+            private Object _track;
+            private Object _asset;
+            private AlpsSequence _sequence;
+            private double _clipStart;
+            private bool _muted;
+            private int _showTracks;
+            private int _oldTracks;
+            private bool _extraClips;
+            private int _notes;
+            private int _tracks;
+            private int _groups;
+            private int _tempoChanges;
+            private float _bpm;
+            private float _firstBeat;
+
+            /// <summary>Each sequence track's target, then its fixtures.</summary>
+            private readonly List<Object> _targets = new List<Object>();
+
+            public static Inputs Read(PlayableDirector director)
+            {
+                var inputs = new Inputs();
+                var timeline = director != null ? director.playableAsset as TimelineAsset : null;
+                inputs._timeline = timeline;
+                if (timeline == null)
+                {
+                    return inputs;
+                }
+
+                var showTracks = AlpsShowTrack.FindAll(timeline);
+                inputs._showTracks = showTracks.Count;
+                inputs._oldTracks = AlpsShowCompiler.CollectTracks(timeline).Count;
+                var track = showTracks.Count > 0 ? showTracks[0] : null;
+                inputs._track = track;
+                if (track == null)
+                {
+                    return inputs;
+                }
+
+                var clip = track.ShowClip;
+                var asset = clip != null ? clip.asset as AlpsShowClip : null;
+                inputs._asset = asset;
+                inputs._extraClips = track.HasExtraClips;
+                inputs._muted = AlpsShowCompiler.IsMuted(track);
+                inputs._clipStart = clip != null ? clip.start : 0.0;
+                var sequence = asset != null ? asset.sequence : null;
+                inputs._sequence = sequence;
+                if (sequence == null)
+                {
+                    return inputs;
+                }
+
+                inputs._notes = sequence.notes != null ? sequence.notes.Count : -1;
+                inputs._tracks = sequence.tracks != null ? sequence.tracks.Count : -1;
+                inputs._groups = sequence.groups != null ? sequence.groups.Count : -1;
+                inputs._tempoChanges = sequence.tempoChanges != null ? sequence.tempoChanges.Count : -1;
+                inputs._bpm = sequence.bpm;
+                inputs._firstBeat = sequence.firstBeatSeconds;
+                if (sequence.tracks != null)
+                {
+                    var fixtures = new List<AlpsFixture>();
+                    foreach (var sequenceTrack in sequence.tracks)
+                    {
+                        var target = AlpsShowTrack.ResolveTarget(director, sequenceTrack);
+                        inputs._targets.Add(target);
+                        if (target != null)
+                        {
+                            fixtures.Clear();
+                            target.CollectFixtures(fixtures);
+                            foreach (var fixture in fixtures)
+                            {
+                                inputs._targets.Add(fixture);
+                            }
+                        }
+                    }
+                }
+
+                return inputs;
+            }
+
+            public bool SameAs(Inputs other)
+            {
+                if (other == null || _timeline != other._timeline || _track != other._track || _asset != other._asset
+                    || !ReferenceEquals(_sequence, other._sequence) || _clipStart != other._clipStart || _muted != other._muted
+                    || _showTracks != other._showTracks || _oldTracks != other._oldTracks || _extraClips != other._extraClips
+                    || _notes != other._notes || _tracks != other._tracks || _groups != other._groups
+                    || _tempoChanges != other._tempoChanges || _bpm != other._bpm || _firstBeat != other._firstBeat
+                    || _targets.Count != other._targets.Count)
+                {
+                    return false;
+                }
+
+                for (var i = 0; i < _targets.Count; i++)
+                {
+                    if (_targets[i] != other._targets[i])
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
+        }
+
         private static readonly Dictionary<PlayableDirector, State> States = new Dictionary<PlayableDirector, State>();
 
-        /// <summary>Bumped by every clip or profile edit, so compiled shows know to rebuild.</summary>
+        /// <summary>Bumped by every edit, so compiled shows know to rebuild.</summary>
         public static int Revision { get; private set; }
+
+        /// <summary>
+        /// How long the last compile and upload of a show took, in seconds. An edit still under
+        /// way (a drag) previews no more often than this allows, so a large show stays smooth to drag.
+        /// </summary>
+        public static double LastCompileSeconds { get; private set; }
 
         public const string GpuFramesShader = "Hidden/ALPS/Frames";
         public const string GpuGridShader = "Hidden/ALPS/DMX Grid";
 
+        /// <summary>
+        /// Says that something a show is compiled from changed: a sequence, a target, a fixture
+        /// or a container. Every preview compiles again the next time it evaluates a frame, so
+        /// calling this many times a second, as a drag does, costs one compile per frame.
+        /// </summary>
         public static void MarkDirty()
         {
             Revision++;
         }
 
+        /// <summary>Compiles <paramref name="director"/>'s show again the next time it evaluates a frame.</summary>
         public static void Invalidate(PlayableDirector director)
         {
             if (director != null && States.TryGetValue(director, out var state))
             {
                 state.stale = true;
+            }
+        }
+
+        /// <summary>
+        /// Says that Timeline rebuilt <paramref name="director"/>'s graph, which it does on most
+        /// edits of the Timeline. The next frame compares what the show is compiled from with
+        /// what the last compile read, and compiles again only when it changed.
+        /// </summary>
+        public static void GraphRebuilt(PlayableDirector director)
+        {
+            if (director != null && States.TryGetValue(director, out var state))
+            {
+                state.recheck = true;
             }
         }
 
@@ -93,18 +256,23 @@ namespace AdzukiSoft.ALPS
             }
 
             // Timeline rebuilds the graph on most edits, and the old graph may go away before or
-            // after the new one starts. The captured defaults stay, so a rebuilt graph never
-            // mistakes preview output for the authored state. Only the end of a preview session
-            // forgets them.
+            // after the new one starts. The captured defaults stay, and so do the compile and
+            // the GPU objects, which a rebuilt graph that plays the same show keeps. Only the
+            // end of a preview session forgets the defaults.
             state.users = 0;
-            state.stale = true;
+            state.recheck = true;
             foreach (var pair in state.captured)
             {
-                if (pair.Key != null)
+                // A fixture another preview still drives stays as that preview set it up.
+                if (pair.Key != null && !DrivenElsewhere(state, pair.Key))
                 {
                     pair.Key.RestoreAuthored(pair.Value, 0);
                 }
             }
+
+            // The fixtures are out of DMX mode now, so the next graph sets them up again even
+            // when it plays the same ones.
+            state.configured = false;
         }
 
         /// <summary>
@@ -125,6 +293,8 @@ namespace AdzukiSoft.ALPS
                 }
 
                 state.captured.Clear();
+                state.gpuFixtures.Clear();
+                state.configured = false;
                 state.stale = true;
                 state.lastFrameId = ulong.MaxValue;
             }
@@ -136,17 +306,15 @@ namespace AdzukiSoft.ALPS
             return director != null && States.TryGetValue(director, out var state) ? EnsureCompiled(director, state) : null;
         }
 
+        /// <summary>
+        /// Draws <paramref name="director"/>'s show at <paramref name="time"/>, in sequence
+        /// seconds (the director's time minus the show clip's start), once per frame.
+        /// </summary>
         public static void Evaluate(PlayableDirector director, float time, ulong frameId)
         {
             if (director == null || !States.TryGetValue(director, out var state))
             {
                 return;
-            }
-
-            // Editing only a clip's Clip In leaves the graph as it is, so nothing else marks it.
-            if (state.show != null && state.show.clipInSignature != AlpsShowCompiler.ClipInSignature(director))
-            {
-                state.stale = true;
             }
 
             // Nothing else notices a penlight area that was moved or reshaped.
@@ -155,8 +323,9 @@ namespace AdzukiSoft.ALPS
                 state.stale = true;
             }
 
-            // Every ALPS track calls in, but one evaluation per frame covers them all.
-            if (state.lastFrameId == frameId && Mathf.Approximately(state.lastTime, time) && !state.stale && state.revision == Revision)
+            // A frame already drawn at this time is not drawn again.
+            if (state.lastFrameId == frameId && Mathf.Approximately(state.lastTime, time) && !state.stale && !state.recheck
+                && state.configured && state.revision == Revision)
             {
                 return;
             }
@@ -248,18 +417,80 @@ namespace AdzukiSoft.ALPS
             {
                 foreach (var director in destroyed)
                 {
+                    // Its graph released the fixtures already; the GPU objects kept for a
+                    // rebuilt graph have no graph left to use them.
+                    ReleaseGpu(States[director]);
                     States.Remove(director);
                 }
             }
         }
 
+        /// <summary>Whether a preview other than <paramref name="state"/> that is playing drives <paramref name="fixture"/>.</summary>
+        private static bool DrivenElsewhere(State state, AlpsFixture fixture)
+        {
+            foreach (var other in States.Values)
+            {
+                if (other != state && other.users > 0 && other.configured && other.gpuFixtures.Contains(fixture))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        /// The default another preview captured for <paramref name="fixture"/>, or null. While a
+        /// preview drives a fixture it holds the DMX setup, not the authored look, so a second
+        /// preview of the same fixture takes the first one's capture.
+        /// </summary>
+        private static float[] CapturedElsewhere(State state, AlpsFixture fixture)
+        {
+            foreach (var other in States.Values)
+            {
+                if (other != state && other.captured.TryGetValue(fixture, out var captured))
+                {
+                    return captured;
+                }
+            }
+
+            return null;
+        }
+
         private static AlpsCompiledShow EnsureCompiled(PlayableDirector director, State state)
         {
+            // A rebuilt graph keeps the compile when what it was made from did not change.
+            if (state.recheck && state.show != null && !state.stale && state.revision == Revision)
+            {
+                state.stale = !Inputs.Read(director).SameAs(state.inputs);
+            }
+
+            state.recheck = false;
             if (state.show != null && !state.stale && state.revision == Revision)
             {
+                // A graph that went away put the fixtures back, and the new one sets them up again.
+                if (!state.configured && state.users > 0 && state.gpuData != null)
+                {
+                    ConfigureFixtures(state);
+                }
+
                 return state.show;
             }
 
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                return Compile(director, state);
+            }
+            finally
+            {
+                LastCompileSeconds = started.Elapsed.TotalSeconds;
+            }
+        }
+
+        private static AlpsCompiledShow Compile(PlayableDirector director, State state)
+        {
+            state.inputs = Inputs.Read(director);
             state.show = AlpsShowCompiler.Compile(director);
             state.stale = false;
             state.revision = Revision;
@@ -278,16 +509,69 @@ namespace AdzukiSoft.ALPS
                 // Capture only the first time a fixture is seen, before the preview has written to it.
                 if (!state.captured.TryGetValue(fixture, out var captured))
                 {
-                    captured = new float[stride];
-                    fixture.CaptureDefault(captured, 0);
+                    var elsewhere = CapturedElsewhere(state, fixture);
+                    if (elsewhere != null)
+                    {
+                        captured = (float[])elsewhere.Clone();
+                    }
+                    else
+                    {
+                        captured = new float[stride];
+                        fixture.CaptureDefault(captured, 0);
+                    }
+
                     state.captured.Add(fixture, captured);
                 }
 
                 System.Array.Copy(captured, 0, state.defaults, i * stride, stride);
             }
 
+            // The same fixtures keep their DMX setup, materials and targets, so an edit only
+            // uploads the show data again.
+            if (state.gpuData != null && SameFixtures(state.gpuFixtures, state.show.fixtures))
+            {
+                if (!state.configured && state.users > 0)
+                {
+                    ConfigureFixtures(state);
+                }
+
+                UploadShowData(state);
+                return state.show;
+            }
+
+            // Fixtures the show no longer drives (a track that took another target, a fixture
+            // moved out of a container) go back to how they were, or they would go on reading
+            // the rows the show now hands to others.
+            List<AlpsFixture> dropped = null;
+            var driven = new HashSet<AlpsFixture>(state.show.fixtures);
+            foreach (var fixture in state.captured.Keys)
+            {
+                if (!driven.Contains(fixture))
+                {
+                    if (dropped == null)
+                    {
+                        dropped = new List<AlpsFixture>();
+                    }
+
+                    dropped.Add(fixture);
+                }
+            }
+
+            if (dropped != null)
+            {
+                foreach (var fixture in dropped)
+                {
+                    if (fixture != null && !DrivenElsewhere(state, fixture))
+                    {
+                        fixture.RestoreAuthored(state.captured[fixture], 0);
+                    }
+
+                    state.captured.Remove(fixture);
+                }
+            }
+
             // An edit compiles the show again, and the heads stay where they were if the
-            // fixtures did not change.
+            // fixture count did not change.
             var previous = state.gpuFramesPrevious;
             state.gpuFramesPrevious = null;
             ReleaseGpu(state);
@@ -299,6 +583,56 @@ namespace AdzukiSoft.ALPS
 
             DestroyGpuObject(previous);
             return state.show;
+        }
+
+        private static bool SameFixtures(List<AlpsFixture> a, List<AlpsFixture> b)
+        {
+            if (a.Count != b.Count)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < a.Count; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static float[] PackShowData(State state)
+        {
+            var show = state.show;
+            var count = show.fixtures.Count;
+            return AlpsShowPlayer.PackShowData(
+                show.notes, show.effects, show.tempo, show.colors, show.gobos, show.positions,
+                show.bucketStart, show.bucketNotes, show.bucketBeats, show.bucketOrigin, show.groupCount, show.groupIndex,
+                count, state.defaults, state.info, state.rows, new float[count * AlpsShowPlayer.GpuAimStride], show.penlight);
+        }
+
+        /// <summary>Writes the show data into the texture the materials read, resizing it if it has to.</summary>
+        private static void UploadShowData(State state)
+        {
+            var data = PackShowData(state);
+            var height = Mathf.Max(1, data.Length / AlpsShowPlayer.GpuDataWidth);
+            if (state.gpuData.height != height)
+            {
+                state.gpuData.Reinitialize(AlpsShowPlayer.GpuDataWidth, height);
+            }
+
+            // The texture holds one float per texel, so the data goes in as it is, without a
+            // colour per texel made for it, which on a large show took longer than the compile.
+            var texels = state.gpuData.width * state.gpuData.height;
+            if (data.Length != texels)
+            {
+                System.Array.Resize(ref data, texels);
+            }
+
+            state.gpuData.SetPixelData(data, 0);
+            state.gpuData.Apply(false);
         }
 
         private static void SetUpGpu(State state)
@@ -346,9 +680,18 @@ namespace AdzukiSoft.ALPS
 
             if (!fits)
             {
-                Debug.LogWarning($"[ALPS] A show's fixtures take {AlpsShowPlayer.GpuMaxFixtures} rows of VRSL's DMX grid at most, in three bands that each hold whole multi light bars. This one's take {dmxCount}. It is not previewed.");
+                // Every edit compiles again, so the warning is given once for these fixtures.
+                if (!SameFixtures(state.warnedNotFitting, show.fixtures))
+                {
+                    state.warnedNotFitting.Clear();
+                    state.warnedNotFitting.AddRange(show.fixtures);
+                    Debug.LogWarning($"[ALPS] A show's fixtures take {AlpsShowPlayer.GpuMaxFixtures} rows of VRSL's DMX grid at most, in three bands that each hold whole multi light bars. This one's take {dmxCount}. It is not previewed.");
+                }
+
                 return;
             }
+
+            state.warnedNotFitting.Clear();
 
             var framesShader = Shader.Find(GpuFramesShader);
             var gridShader = Shader.Find(GpuGridShader);
@@ -358,25 +701,11 @@ namespace AdzukiSoft.ALPS
                 return;
             }
 
-            var info = new float[count * AlpsShowPlayer.GpuFixtureInfoStride];
-            for (var i = 0; i < count; i++)
-            {
-                var fixture = show.fixtures[i];
-                if (fixture != null)
-                {
-                    fixture.ConfigureGpu(rows[i], state.defaults, i * AlpsShowLayout.FrameStride, info, i * AlpsShowPlayer.GpuFixtureInfoStride);
-                }
-                else
-                {
-                    AlpsShowPlayer.WriteNeutralDmxInfo(info, i * AlpsShowPlayer.GpuFixtureInfoStride);
-                }
-            }
-
-            var data = AlpsShowPlayer.PackShowData(
-                show.clips, show.effects, show.parameters, show.colors, show.gobos, show.positions,
-                show.bucketStart, show.bucketClips, show.bucketSeconds, show.groupCount, show.groupIndex,
-                count, state.defaults, info, rows, new float[count * AlpsShowPlayer.GpuAimStride], show.penlight);
-            state.gpuData = AlpsShowPlayer.CreateShowTexture(data);
+            state.rows = rows;
+            state.gpuFixtures.Clear();
+            state.gpuFixtures.AddRange(show.fixtures);
+            ConfigureFixtures(state);
+            state.gpuData = AlpsShowPlayer.CreateShowTexture(PackShowData(state));
             state.gpuData.hideFlags = HideFlags.HideAndDontSave;
             state.gpuFramesMaterial = new Material(framesShader) { hideFlags = HideFlags.HideAndDontSave };
             state.gpuGridMaterial = new Material(gridShader) { hideFlags = HideFlags.HideAndDontSave };
@@ -397,6 +726,55 @@ namespace AdzukiSoft.ALPS
                 state.gpuPenlightMaterial.SetTexture("_AlpsData", state.gpuData);
                 state.gpuPenlight = CreateGpuTarget("ALPS Penlight", AlpsShowPlayer.GpuPenlightWidth, AlpsShowPlayer.GpuMaxPenlightAreas);
             }
+        }
+
+        /// <summary>
+        /// Sets <see cref="State.gpuFixtures"/> up on their rows and reads what the GPU needs to
+        /// know about them into <see cref="State.info"/>, uploading it again when it changed.
+        /// </summary>
+        private static void ConfigureFixtures(State state)
+        {
+            var fixtures = state.gpuFixtures;
+            var count = fixtures.Count;
+            var info = new float[count * AlpsShowPlayer.GpuFixtureInfoStride];
+            for (var i = 0; i < count; i++)
+            {
+                var fixture = fixtures[i];
+                if (fixture != null)
+                {
+                    fixture.ConfigureGpu(state.rows[i], state.defaults, i * AlpsShowLayout.FrameStride, info, i * AlpsShowPlayer.GpuFixtureInfoStride);
+                }
+                else
+                {
+                    AlpsShowPlayer.WriteNeutralDmxInfo(info, i * AlpsShowPlayer.GpuFixtureInfoStride);
+                }
+            }
+
+            state.configured = true;
+            var changed = !SameValues(state.info, info);
+            state.info = info;
+            if (changed && state.gpuData != null)
+            {
+                UploadShowData(state);
+            }
+        }
+
+        private static bool SameValues(float[] a, float[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length)
+            {
+                return false;
+            }
+
+            for (var i = 0; i < a.Length; i++)
+            {
+                if (a[i] != b[i])
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
         /// <summary>A float target read texel by texel, as the GPU evaluator and VRSL read it.</summary>
@@ -435,6 +813,8 @@ namespace AdzukiSoft.ALPS
             state.gpuSpin = null;
             state.gpuPenlightMaterial = null;
             state.gpuPenlight = null;
+            state.gpuFixtures.Clear();
+            state.configured = false;
         }
 
         private static void DestroyGpuObject(Object target)

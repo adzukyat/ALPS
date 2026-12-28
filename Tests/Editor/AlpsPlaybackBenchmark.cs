@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Collections;
 using System.Diagnostics;
 using System.IO;
@@ -39,7 +40,7 @@ namespace AdzukiSoft.ALPS.Tests
         {
             if (!Application.isPlaying)
             {
-                BuildScene();
+                BuildScene(false);
                 yield return new EnterPlayMode();
             }
 
@@ -51,6 +52,128 @@ namespace AdzukiSoft.ALPS.Tests
 
             Measure();
             yield return new ExitPlayMode();
+        }
+
+        /// <summary>
+        /// Times how long the Udon player takes to start on a large show: the 48 movers with
+        /// 10,800 more notes over 3600 beats, a repeating note of every kind but the laser every
+        /// two bars on each of four tracks. Starting packs the show data and makes its texture in
+        /// Udon, a step per float. Written to TestResults~/benchmark-start.txt.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator Benchmark_PlayerStartCost()
+        {
+            if (!Application.isPlaying)
+            {
+                BuildScene(true);
+                yield return new EnterPlayMode();
+            }
+
+            LogAssert.ignoreFailingMessages = true;
+            for (var i = 0; i < 5; i++)
+            {
+                yield return null;
+            }
+
+            var player = Object.FindObjectsOfType<UdonBehaviour>().FirstOrDefault(b => b.gameObject.name == AlpsShowSetup.PlayerName);
+            Assert.NotNull(player, "No player in play mode.");
+            var notes = 0;
+            var prebuilt = player.GetProgramVariable("showData") as Texture2D;
+            if (prebuilt != null)
+            {
+                notes = Mathf.RoundToInt(prebuilt.GetPixel(AlpsShowLayout.HeaderNoteCount, 0).r);
+            }
+            const int runs = 3;
+            var watch = Stopwatch.StartNew();
+            for (var i = 0; i < runs; i++)
+            {
+                player.RunProgram("Initialize");
+            }
+
+            var start = watch.Elapsed.TotalMilliseconds / runs;
+            var data = (Texture2D)player.GetProgramVariable("_data");
+            var report = $"[ALPS Bench] the player starts in {start:0} ms on {notes} note rows, {data.width * data.height} floats of show data ({data.height} rows)";
+            Debug.Log(report);
+            File.WriteAllText(Path.Combine(Application.dataPath, "..", "TestResults~", "benchmark-start.txt"), report);
+            yield return new ExitPlayMode();
+
+            // Laying the whole show out in Udon took 3.7 s here; the build lays it out instead.
+            Assert.Less(start, 500.0, "A joining player is not held up for long.");
+        }
+
+        /// <summary>
+        /// Times compiling a large show the way the preview does after every edit: 24 tracks on
+        /// 348 fixtures with a repeating note of every kind but the laser every two bars over 600
+        /// beats, a group of copies on each track, and laying it out as show data. Written to
+        /// TestResults~/benchmark-compile.txt.
+        /// </summary>
+        [Test]
+        public void Benchmark_CompileTime()
+        {
+            const int fixtures = 348;
+            const int tracks = 24;
+            var sequence = AlpsTestShows.Sequence(128f);
+            var rig = new Dictionary<int, int[]>();
+            for (var t = 0; t < tracks; t++)
+            {
+                var track = sequence.AddTrack();
+                rig[track.id] = Enumerable.Range(t * fixtures / tracks, fixtures / tracks).ToArray();
+                for (var bar = 0; bar < 75; bar++)
+                {
+                    foreach (var kind in new[] { AlpsEffectKind.Move, AlpsEffectKind.Color, AlpsEffectKind.Brightness, AlpsEffectKind.Cone, AlpsEffectKind.Flicker, AlpsEffectKind.Gobo })
+                    {
+                        var note = AlpsTestShows.Note(sequence, kind, bar * 8f, 7f, track);
+                        note.repeat = 1f;
+                        note.lag = 0.1f;
+                        note.fadeIn = 0.25f;
+                        note.fadeOut = 0.25f;
+                    }
+                }
+
+                var group = sequence.AddGroup(600f, 8f, 64f);
+                foreach (var note in sequence.NotesOn(track.id, AlpsEffectKind.Brightness).Take(1))
+                {
+                    note.group = group.id;
+                }
+            }
+
+            // What Compile(director) does: a sanitized copy of the sequence, then the arrays.
+            const int runs = 5;
+            var copies = new AlpsSequence[runs];
+            var watch = Stopwatch.StartNew();
+            for (var i = 0; i < runs; i++)
+            {
+                copies[i] = new AlpsSequence(sequence);
+            }
+
+            var copy = watch.Elapsed.TotalMilliseconds / runs;
+            watch.Restart();
+            foreach (var copied in copies)
+            {
+                copied.Sanitize();
+            }
+
+            var sanitize = watch.Elapsed.TotalMilliseconds / runs;
+            watch.Restart();
+            AlpsCompiledShow show = null;
+            for (var i = 0; i < runs; i++)
+            {
+                show = AlpsShowCompiler.CompileStandalone(sequence, fixtures, rig);
+            }
+
+            var compile = watch.Elapsed.TotalMilliseconds / runs;
+            watch.Restart();
+            var data = AlpsShowPlayer.PackShowData(
+                show.notes, show.effects, show.tempo, show.colors, show.gobos, show.positions,
+                show.bucketStart, show.bucketNotes, show.bucketBeats, show.bucketOrigin, show.groupCount, show.groupIndex,
+                fixtures, AlpsGpuShow.NeutralDefaults(fixtures), new float[fixtures * AlpsShowPlayer.GpuFixtureInfoStride],
+                new int[fixtures], new float[fixtures * AlpsShowPlayer.GpuAimStride], new float[0]);
+            var pack = watch.Elapsed.TotalMilliseconds;
+            var report =
+                $"[ALPS Bench] {sequence.notes.Count} notes ({show.NoteCount} rows with the group's copies) on {tracks} tracks and {fixtures} fixtures\n" +
+                $"[ALPS Bench] copy: {copy:0.0} ms, sanitize: {sanitize:0.0} ms, compile: {compile:0.0} ms, pack: {pack:0.0} ms, {data.Length / AlpsShowPlayer.GpuDataWidth} rows of show data";
+            Debug.Log(report);
+            File.WriteAllText(Path.Combine(Application.dataPath, "..", "TestResults~", "benchmark-compile.txt"), report);
         }
 
         private const float CaptureTime = 13.37f;
@@ -140,20 +263,11 @@ namespace AdzukiSoft.ALPS.Tests
                 instance.AddComponent<AlpsVRSLFixture>().target = instance.GetComponentInChildren<VRStageLighting_DMX_Static>();
             }
 
-            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Track");
-            var clip = track.CreateClip<AlpsLightingClip>();
-            clip.start = 0.0;
-            clip.duration = 60.0;
-            var set = MovingSet(0);
-            set.effects.First(e => e.kind == AlpsEffectKind.Gobo).goboStops[0] = new AlpsGoboStop(4);
-
-            // Each fixture a longer cone, from a fifth of its mesh to twice it.
-            var cone = set.effects.First(e => e.kind == AlpsEffectKind.Cone).coneLength;
-            cone.hasSpread = true;
-            cone.spreadRange = new Vector2(10f, 100f);
-            cone.spreadRangeEnd = cone.spreadRange;
-            ((AlpsLightingClip)clip.asset).data = set;
-            director.SetGenericBinding(track, container);
+            var sequence = AlpsTestShows.AddShow(timeline, ShowBpm);
+            var track = AlpsTestShows.Bind(director, sequence, container);
+            AddMovingNotes(sequence, track, 0, 120f);
+            sequence.notes.First(n => n.kind == AlpsEffectKind.Gobo).effect.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(4) };
+            AlpsTestShows.Fit(timeline);
 
             EditorUtility.SetDirty(timeline);
             AssetDatabase.SaveAssets();
@@ -220,7 +334,7 @@ namespace AdzukiSoft.ALPS.Tests
             File.WriteAllText(Path.Combine(Application.dataPath, "..", "TestResults~", "benchmark.txt"), report);
         }
 
-        private static void BuildScene()
+        private static void BuildScene(bool large)
         {
             if (!AssetDatabase.IsValidFolder(Folder))
             {
@@ -240,6 +354,8 @@ namespace AdzukiSoft.ALPS.Tests
             var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(MoverPrefab);
             Assert.NotNull(prefab, MoverPrefab);
 
+            var sequence = AlpsTestShows.AddShow(timeline, ShowBpm);
+            var tracks = new List<AlpsSequenceTrack>();
             var all = new GameObject("All").AddComponent<AlpsContainer>();
             for (var c = 0; c < Containers; c++)
             {
@@ -255,67 +371,104 @@ namespace AdzukiSoft.ALPS.Tests
                     alps.target = vrslFixture;
                 }
 
-                var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Track " + c);
-                var clip = track.CreateClip<AlpsLightingClip>();
-                clip.start = 0.0;
-                clip.duration = 120.0;
-                ((AlpsLightingClip)clip.asset).data = MovingSet(c);
-                director.SetGenericBinding(track, container);
+                tracks.Add(AlpsTestShows.Bind(director, sequence, container));
             }
 
-            var accentTrack = timeline.CreateTrack<AlpsLightingTrack>(null, "Accent");
+            for (var c = 0; c < Containers; c++)
+            {
+                AddMovingNotes(sequence, tracks[c], c, 240f);
+            }
+
+            // Accents over all of them: twelve chases with a fade in and out, each with a flicker.
+            var accentTrack = AlpsTestShows.Bind(director, sequence, all);
             for (var i = 0; i < 12; i++)
             {
-                var accent = accentTrack.CreateClip<AlpsLightingClip>();
-                accent.start = i * 10.0;
-                accent.duration = 8.0;
-                var set = new AlpsClipEffectSet();
-                set.symmetric = true;
-                set.phase.spread = 1f;
-                var brightness = set.Add(AlpsEffectKind.Brightness).brightness;
-                brightness.isRange = true;
-                brightness.range = new Vector2(0f, 100f);
-                set.Add(AlpsEffectKind.Flicker);
-                ((AlpsLightingClip)accent.asset).data = set;
+                var accent = AlpsTestShows.Note(sequence, AlpsEffectKind.Brightness, i * 20f, 16f, accentTrack);
+                accent.symmetric = true;
+                accent.repeat = 1f;
+                accent.lag = 0.25f;
+                accent.fadeIn = 0.25f;
+                accent.fadeOut = 0.5f;
+                accent.effect.brightnessMotion = AlpsBrightnessMotion.Chase;
+                AlpsTestShows.Note(sequence, AlpsEffectKind.Flicker, i * 20f, 16f, accentTrack);
             }
 
-            director.SetGenericBinding(accentTrack, all);
+            if (large)
+            {
+                tracks.Add(accentTrack);
+                foreach (var track in tracks)
+                {
+                    for (var bar = 0; bar < 450; bar++)
+                    {
+                        foreach (var kind in new[] { AlpsEffectKind.Move, AlpsEffectKind.Color, AlpsEffectKind.Brightness, AlpsEffectKind.Cone, AlpsEffectKind.Flicker, AlpsEffectKind.Gobo })
+                        {
+                            var note = AlpsTestShows.Note(sequence, kind, 240f + bar * 8f, 7f, track);
+                            note.repeat = 1f;
+                            note.lag = 0.1f;
+                            note.fadeIn = 0.25f;
+                            note.fadeOut = 0.25f;
+                        }
+                    }
+                }
+            }
+
+            AlpsTestShows.Fit(timeline);
             EditorUtility.SetDirty(timeline);
             AssetDatabase.SaveAssets();
             EditorSceneManager.SaveScene(scene, ScenePath);
         }
 
-        private static AlpsClipEffectSet MovingSet(int index)
+        private const float ShowBpm = 120f;
+
+        /// <summary>
+        /// A note of every kind but the laser over <paramref name="beats"/>, each repeating so
+        /// the heads swing, the colours flow, the light chases, the cone sways and the gobo
+        /// turns, with a lag along the fixtures. The order is normal, reverse or symmetric in
+        /// turn, the cone's width spread along them.
+        /// </summary>
+        private static void AddMovingNotes(AlpsSequence sequence, AlpsSequenceTrack track, int index, float beats)
         {
-            var set = new AlpsClipEffectSet();
-            set.phase.beatsPerCycle = 4f;
-            set.phase.spread = 0.5f;
-            // Normal, reverse, symmetric and random in turn.
-            set.order = index % 4 == 3 ? AlpsOrderMode.Random : (AlpsOrderMode)(index % 2);
-            set.symmetric = index % 4 == 2;
+            var reverse = index % 3 == 1;
+            var symmetric = index % 3 == 2;
+            AlpsNote Note(AlpsEffectKind kind)
+            {
+                var note = AlpsTestShows.Note(sequence, kind, 0f, beats, track);
+                note.order = reverse ? AlpsOrderMode.Reverse : AlpsOrderMode.Normal;
+                note.symmetric = symmetric;
+                note.repeat = 4f;
+                note.lag = 0.125f;
+                return note;
+            }
 
-            var move = set.Add(AlpsEffectKind.Move);
-            move.pan.isRange = true;
-            move.pan.range = new Vector2(-60f, 60f);
-            move.tilt.isRange = true;
-            move.tilt.range = new Vector2(30f, 90f);
+            var move = Note(AlpsEffectKind.Move);
+            move.fadeIn = 2f;
+            move.fadeOut = 2f;
+            move.effect.moveMotion = AlpsMoveMotion.Swing;
+            move.effect.pan = AlpsSpreadValue.Spread(-30f, 30f);
+            move.effect.tilt = new AlpsSpreadValue(60f);
+            move.effect.panSwing = new AlpsSpreadValue(30f);
+            move.effect.tiltSwing = new AlpsSpreadValue(30f);
 
-            var color = set.Add(AlpsEffectKind.Color);
-            color.colorStops.Add(new AlpsColorStop(Color.red));
-            color.colorStops.Add(new AlpsColorStop(Color.green));
-            color.colorStops.Add(new AlpsColorStop(Color.blue));
+            var color = Note(AlpsEffectKind.Color);
+            color.effect.colors = new List<AlpsColorStop> { new AlpsColorStop(Color.red), new AlpsColorStop(Color.green), new AlpsColorStop(Color.blue) };
 
-            var brightness = set.Add(AlpsEffectKind.Brightness).brightness;
-            brightness.isRange = true;
-            brightness.range = new Vector2(30f, 100f);
+            var brightness = Note(AlpsEffectKind.Brightness);
+            brightness.fadeIn = 1f;
+            brightness.fadeOut = 2f;
+            brightness.effect.brightnessMotion = AlpsBrightnessMotion.Chase;
+            brightness.effect.chaseCount = 4;
+            brightness.effect.level = new AlpsSpreadValue(100f);
+            brightness.effect.returnLevel = new AlpsSpreadValue(30f);
 
-            var cone = set.Add(AlpsEffectKind.Cone);
-            cone.coneWidth.value = 30f;
+            var cone = Note(AlpsEffectKind.Cone);
+            cone.fadeIn = 2f;
+            cone.fadeOut = 2f;
+            cone.effect.coneMotion = AlpsConeMotion.Sway;
+            cone.effect.width = AlpsSpreadValue.Spread(10f, 40f);
 
-            var gobo = set.Add(AlpsEffectKind.Gobo);
-            gobo.goboStops.Add(new AlpsGoboStop(3));
-            gobo.goboRotationBeats = 4f;
-            return set;
+            var gobo = Note(AlpsEffectKind.Gobo);
+            gobo.effect.gobos = new List<AlpsGoboStop> { new AlpsGoboStop(2), new AlpsGoboStop(3) };
+            gobo.effect.goboRotationBeats = 4f;
         }
     }
 }

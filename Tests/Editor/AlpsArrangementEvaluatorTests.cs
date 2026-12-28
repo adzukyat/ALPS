@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using System.Linq;
 using NUnit.Framework;
@@ -353,25 +354,39 @@ namespace AdzukiSoft.ALPS.Tests
             settings.height.hasSpread = true;
             settings.height.spreadRange = new Vector2(first, last);
 
-            var set = new AlpsClipEffectSet { order = order, symmetric = symmetric, orderSeed = seed };
-            set.phase.fixtureGroupSize = 1;
-            set.Add(AlpsEffectKind.Brightness);
-            var brightness = set.effects[0].brightness;
-            brightness.isRange = false;
-            brightness.hasSpread = true;
-            brightness.spreadRange = new Vector2(first, last);
-            var show = AlpsShowCompiler.CompileStandalone(count, 60f, new AlpsStandaloneClip { set = set, end = 4f, seed = seed });
+            // A note orders normally or in reverse. The arrangement's random order has no note
+            // to match, so it is held to giving the normal order's values, shuffled over the
+            // order positions (with symmetric on, the middle may take another one's value).
+            var random = order == AlpsOrderMode.Random;
+            var sequence = AlpsTestShows.Sequence();
+            var note = AlpsTestShows.Note(sequence, AlpsEffectKind.Brightness, 0f, 4f);
+            note.order = random ? AlpsOrderMode.Normal : order;
+            note.symmetric = symmetric;
+            note.fixtureGroupSize = 1;
+            note.effect.level = AlpsSpreadValue.Spread(first, last);
+            var show = AlpsTestShows.Compile(sequence, count);
 
             var values = new float[AlpsArrangementEvaluator.ValueCount];
+            var arranged = new List<float>();
+            var shown = new List<float>();
             using (var gpu = new AlpsGpuShow(show, count))
             {
                 for (var i = 0; i < count; i++)
                 {
                     settings.ResolveValues(i, count, values);
                     var expected = gpu.Evaluate(i, 0.5f)[AlpsShowLayout.FrameBrightness];
-                    Assert.That(values[AlpsArrangementEvaluator.ValueHeight], Is.EqualTo(expected).Within(Tolerance), $"slot {i}");
+                    arranged.Add(values[AlpsArrangementEvaluator.ValueHeight]);
+                    shown.Add(expected);
+                    if (!random)
+                    {
+                        Assert.That(values[AlpsArrangementEvaluator.ValueHeight], Is.EqualTo(expected).Within(Tolerance), $"slot {i}");
+                    }
                 }
             }
+
+            var arrangedValues = arranged.Select(v => Mathf.Round(v / Tolerance)).Distinct().OrderBy(v => v).ToList();
+            var shownValues = shown.Select(v => Mathf.Round(v / Tolerance)).Distinct().OrderBy(v => v).ToList();
+            CollectionAssert.AreEqual(shownValues, arrangedValues, "The same values, in another order.");
         }
 
         [Test]

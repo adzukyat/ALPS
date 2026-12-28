@@ -1,5 +1,4 @@
 using UnityEngine;
-using UnityEngine.Timeline;
 
 namespace AdzukiSoft.ALPS
 {
@@ -59,15 +58,6 @@ namespace AdzukiSoft.ALPS
             if (bar != null)
             {
                 bar.RestoreAuthored();
-            }
-        }
-
-        public override void GatherPreviewProperties(IPropertyCollector driver)
-        {
-            var bar = Bar;
-            if (bar != null)
-            {
-                bar.GatherPreviewProperties(driver);
             }
         }
 

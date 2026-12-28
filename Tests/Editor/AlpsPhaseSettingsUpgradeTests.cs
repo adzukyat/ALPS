@@ -130,8 +130,9 @@ namespace AdzukiSoft.ALPS.Tests
         [Test]
         public void PreviewSmokeTimeline_LoadsItsPingPongClipsAsTriangles()
         {
-            // The fixture was saved before the wave shares, as a 50% ping-pong.
-            var timeline = AssetDatabase.LoadAssetAtPath<TimelineAsset>(AlpsPreviewSmokeFixtureBuilder.TimelinePath);
+            // The fixture was saved before the wave shares, as a 50% ping-pong. It is the old
+            // PreviewSmoke timeline, kept as it was when the smoke fixture became a show of notes.
+            var timeline = AssetDatabase.LoadAssetAtPath<TimelineAsset>(AlpsPreviewSmokeFixtureBuilder.FolderPath + "/LegacyPingPong.playable");
             Assert.IsNotNull(timeline);
 
             var sets = timeline.GetOutputTracks()

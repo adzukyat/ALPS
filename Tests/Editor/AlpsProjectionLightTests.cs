@@ -211,24 +211,19 @@ namespace AdzukiSoft.ALPS.Tests
             AssetDatabase.DeleteAsset(TimelinePath);
             var timeline = ScriptableObject.CreateInstance<TimelineAsset>();
             AssetDatabase.CreateAsset(timeline, TimelinePath);
-            var track = timeline.CreateTrack<AlpsLightingTrack>(null, "Track");
-            var clip = track.CreateClip<AlpsLightingClip>();
-            clip.start = 0.0;
-            clip.duration = 10.0;
-            var set = new AlpsClipEffectSet();
-            set.Add(AlpsEffectKind.Move).tilt.value = 90f;
-            set.Add(AlpsEffectKind.Color).colorStops.Add(new AlpsColorStop(Color.white));
-            set.Add(AlpsEffectKind.Brightness).brightness.value = 42f;
-            set.Add(AlpsEffectKind.Cone).coneWidth.value = 60f;
-            ((AlpsLightingClip)clip.asset).data = set;
-            EditorUtility.SetDirty(timeline);
-            AssetDatabase.SaveAssets();
-
             director = new GameObject("Director").AddComponent<PlayableDirector>();
             director.playOnAwake = false;
             director.timeUpdateMode = DirectorUpdateMode.Manual;
             director.playableAsset = timeline;
-            director.SetGenericBinding(track, container);
+
+            var sequence = AlpsTestShows.AddShow(timeline);
+            AlpsTestShows.Bind(director, sequence, container);
+            AlpsTestShows.Move(sequence, 0f, 90f);
+            AlpsTestShows.Color(sequence, Color.white);
+            AlpsTestShows.Brightness(sequence, 42f);
+            AlpsTestShows.Note(sequence, AlpsEffectKind.Cone).effect.width = new AlpsSpreadValue(60f);
+            AlpsTestShows.Fit(timeline);
+            AssetDatabase.SaveAssets();
             director.RebuildGraph();
             return scene;
         }

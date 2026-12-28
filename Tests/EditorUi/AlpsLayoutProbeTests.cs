@@ -24,24 +24,26 @@ namespace AdzukiSoft.ALPS.Tests
         [UnityTest]
         public IEnumerator Dump_ComputedLayout()
         {
-            var set = AlpsInspectorFixture.Build();
-
-            var window = ScriptableObject.CreateInstance<ProbeWindow>();
-            window.hideFlags = HideFlags.HideAndDontSave;
-            window.minSize = new Vector2(476f, 3200f);
-            window.maxSize = new Vector2(476f, 3200f);
-            window.ShowUtility();
-            window.position = new Rect(0f, 0f, 476f, 3200f);
-
-            var view = new AlpsClipInspectorView(set);
-            window.rootVisualElement.Add(view);
-
-            for (var i = 0; i < 16; i++)
+            // The cards of the ALPS Timeline's selection, as Unity's Inspector shows them, with a note of every kind selected.
+            var sample = AlpsInspectorFixture.BuildShow("Notes");
+            var window = AlpsSequencerWindow.Open(sample.director);
+            window.followTimeline = false;
+            window.position = new Rect(0f, 0f, 1400f, 3200f);
+            for (var i = 0; i < 6; i++)
             {
-                window.Repaint();
                 yield return null;
             }
 
+            AlpsInspectorFixture.Select(window, "Notes");
+            window.View.Refresh();
+            var cards = AlpsCardsHost.Open(window, 497f, 3200f);
+            for (var i = 0; i < 16; i++)
+            {
+                cards.Repaint();
+                yield return null;
+            }
+
+            var view = cards.Cards.Content;
             var builder = new StringBuilder();
             builder.Append("type\tclasses\tx\ty\tw\th\tbg\tborder\tbw\tradius\tcolor\tfs\ttext\tbgimg\tpaths\n");
 
@@ -53,8 +55,9 @@ namespace AdzukiSoft.ALPS.Tests
             File.WriteAllText(path, builder.ToString());
             Debug.Log($"[layout-dump] {path}");
 
+            cards.Close();
             window.Close();
-            Object.DestroyImmediate(window);
+            sample.Dispose();
         }
 
         private static void Write(StringBuilder builder, VisualElement element, Vector2 origin)
@@ -177,23 +180,6 @@ namespace AdzukiSoft.ALPS.Tests
                 return builder.ToString();
             }
 
-            if (element is AlpsPhaseGraph graph)
-            {
-                var strokes = graph.GetLocalStrokes();
-                var builder = new StringBuilder();
-                for (var i = 0; i < strokes.Count; i++)
-                {
-                    if (i > 0)
-                    {
-                        builder.Append('|');
-                    }
-
-                    AppendContour(builder, strokes[i].Points, strokes[i].Color, strokes[i].Width, false, offset);
-                }
-
-                return builder.ToString();
-            }
-
             return string.Empty;
         }
 
@@ -215,10 +201,6 @@ namespace AdzukiSoft.ALPS.Tests
                 builder.Append((point.x + offset.x).ToString("0.#", culture)).Append(',')
                     .Append((point.y + offset.y).ToString("0.#", culture)).Append(' ');
             }
-        }
-
-        private sealed class ProbeWindow : EditorWindow
-        {
         }
     }
 }

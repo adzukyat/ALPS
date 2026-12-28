@@ -19,6 +19,7 @@ Material:
   m_InvalidKeywords:
   - _2D_NOISE_ON_ON
   - _DNENABLER_NONE
+  - _ENABLEEXTRACHANNELS_ON
   - _ENABLEOSC_ON
   - _GOBOBEAMSPLITENABLE_ON
   - _MAGIC_NOISE_ON_HIGH_ON
@@ -134,7 +135,7 @@ Material:
     - _BlindingStrength: 0.1
     - _BlueMultiplier: 1
     - _BumpScale: 1
-    - _ConeLength: 1
+    - _ConeLength: 4
     - _ConeSync: 0.05
     - _ConeWidth: 2.96
     - _DMXChannel: 0
@@ -158,28 +159,28 @@ Material:
     - _FinalIntensity: 1
     - _FinalStrobeFreq: 0
     - _FixtureBaseRotationY: 27
-    - _FixtureMaxIntensity: 0.195
+    - _FixtureMaxIntensity: 0.325
     - _FixtureRotationX: 0
     - _GlobalIntensity: 1
     - _GlobalIntensityBlend: 1
     - _Glossiness: 1
     - _GoboBeamSplitEnable: 1
-    - _GradientMod: 2.248
+    - _GradientMod: 3
     - _GradientModGOBO: 2.25
     - _GreenMultiplier: 1
     - _HQMode: 0
     - _InnerFadeStrength: 7
-    - _InnerIntensityCurve: 12
+    - _InnerIntensityCurve: 20
     - _IntensityCutoff: 0
     - _IsEven: 0
     - _LMStrength: 1
     - _LegacyGoboRange: 0
-    - _LensMaxBrightness: 0.0063
+    - _LensMaxBrightness: 0.25
     - _LightProbeMethod: 0
     - _MAGIC_NOISE_ON: 1
     - _MAGIC_NOISE_ON_HIGH: 1
     - _MAGIC_NOISE_ON_MED: 1
-    - _MaxConeLength: 1
+    - _MaxConeLength: 5
     - _MaxMinPanAngle: 90
     - _MaxMinPanAngleInstanced: 180
     - _MaxMinTiltAngle: -90
@@ -190,12 +191,12 @@ Material:
     - _ModY: 0
     - _NineUniverseMode: 0
     - _Noise2Power: 0.5
-    - _Noise2PowerDefault: 0.5
+    - _Noise2PowerDefault: 0.6
     - _Noise2PowerPotato: 1
     - _Noise2Stretch: 2
     - _Noise2StretchDefault: 2.5
     - _Noise2StretchInside: 1.75
-    - _Noise2StretchInsideDefault: 2.5
+    - _Noise2StretchInsideDefault: -0
     - _Noise2StretchInsidePotato: 1
     - _Noise2StretchPotato: 1
     - _Noise2X: 0

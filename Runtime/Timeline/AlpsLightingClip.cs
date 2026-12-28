@@ -5,8 +5,9 @@ using UnityEngine.Timeline;
 namespace AdzukiSoft.ALPS
 {
     /// <summary>
-    /// A lighting cue: the order, shared settings and effect stack the clip inspector edits.
-    /// Evaluation happens in the track mixer, so the clip playable itself carries nothing.
+    /// A clip of an old <see cref="AlpsLightingTrack"/>: the order, shared settings and effect
+    /// stack a show was made of before the ALPS Timeline. It no longer plays and nothing edits
+    /// it; it stays, with its script GUID, as data the converter reads.
     /// </summary>
     public class AlpsLightingClip : PlayableAsset, ITimelineClipAsset
     {
@@ -35,8 +36,6 @@ namespace AdzukiSoft.ALPS
             {
                 data = AlpsClipEffectSet.CreateNew();
             }
-
-            AlpsPreviewDriver.MarkDirty();
         }
     }
 }
